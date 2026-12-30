@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions};
-use std::io::{self, ErrorKind, IoSlice, IoSliceMut};
+use std::io::{self, ErrorKind, IoSlice, IoSliceMut, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -45,7 +46,9 @@ pub struct Client(UnixStream);
 impl Client {
     /// Connects to a running daemon, or returns `None` if there is none.
     pub fn connect() -> Result<Option<Self>> {
-        let dir = socket_dir();
+        // A daemon that was started with another XDG_RUNTIME_DIR must be found
+        // too, or `kred lock` would leave it running.
+        let dir = running_dir().unwrap_or_else(socket_dir);
         match check_dir(&dir) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             result => result.map_err(|e| bad_dir(&dir, e))?,
@@ -151,6 +154,21 @@ pub fn socket_dir() -> PathBuf {
         Some(dir) if dir.is_absolute() => dir.join("kred"),
         _ => PathBuf::from(format!("/tmp/kred-{}", uid())),
     }
+}
+
+/// The user's one lock file. The daemon that holds it writes its socket's
+/// directory there.
+fn lock_path() -> io::Result<PathBuf> {
+    let dir = crate::config::state_dir().map_err(io::Error::other)?;
+    DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    Ok(dir.join("daemon.lock"))
+}
+
+/// Where the last daemon to start put its socket. It may have stopped since.
+fn running_dir() -> Option<PathBuf> {
+    let dir = std::fs::read(lock_path().ok()?).ok()?;
+    let dir = PathBuf::from(std::ffi::OsString::from_vec(dir));
+    (dir.is_absolute() && dir.exists()).then_some(dir)
 }
 
 /// Fails unless the directory is private to this user. It is never repaired.
@@ -273,7 +291,7 @@ pub fn serve() -> io::Result<()> {
         Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(e),
         _ => check_dir(&dir)?,
     }
-    let Some(_lock) = lock(dir.join("kred.lock"))? else {
+    let Some(mut lock) = lock(lock_path()?)? else {
         return Ok(()); // another daemon is running
     };
     let socket = dir.join("kred.sock");
@@ -282,6 +300,8 @@ pub fn serve() -> io::Result<()> {
         _ => {}
     }
     let listener = UnixListener::bind(&socket)?;
+    lock.set_len(0)?;
+    lock.write_all(dir.as_os_str().as_bytes())?;
     let _ = audit::tidy(); // a real problem shows at the first entry
 
     let daemon = Arc::new(Daemon::default());
@@ -470,6 +490,11 @@ impl State {
                 };
                 self.used.push((&key).into());
                 let config = Config::load()?;
+                // A vault whose root has changed must be unlocked again.
+                self.grants.retain(|_, grant| {
+                    let mut roots = grant.roots.iter();
+                    roots.all(|(vault, root)| config.root(vault).is_ok_and(|r| r == *root))
+                });
                 let mut roots = BTreeMap::new();
                 let records = match scope {
                     Scope::Vault(vault) => {

@@ -91,7 +91,8 @@ In fish, use `kred env --shell fish | source`.
 
 - If persistent login is off in Keeper, `kred` asks for your password at each
   new login. It doesn't change that setting.
-- While a vault is unlocked, any process running as you can use it.
+- While a vault is unlocked, any process running as you can use it. The worker
+  then holds your whole Keeper vault in memory.
 - There is no delete yet.
 
 ## Documentation

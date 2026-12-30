@@ -375,12 +375,12 @@ On a TTY, control characters and bidirectional overrides in names and values are
 
 ## 7. Daemon
 
-The daemon is the `kred` binary running in the background. `kred auth` starts it. It exits when no grants remain.
+The daemon is the `kred` binary running in the background. `kred auth` starts it. It exits after 10 seconds with no grants and no connections.
 
 - **Socket:** `$XDG_RUNTIME_DIR/kred/kred.sock`. If that variable is unset, `/tmp/kred-$UID/kred.sock`, and `kred auth` prints the path. The socket is mode 0600.
 - **Directory:** created with mode 0700. If it already exists and is a symlink, has another owner, or has another mode, fail. Never repair it.
 - **Peer check:** both sides verify that the other has the same UID before sending anything (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
-- **Single instance:** the daemon holds a file lock for its lifetime. It replaces a stale socket only while holding the lock.
+- **Single instance:** there is one daemon per user. It holds a lock on `$XDG_STATE_HOME/kred/daemon.lock` for its lifetime, and writes its socket's directory there, so that clients find it whatever their `XDG_RUNTIME_DIR` is. It replaces a stale socket only while holding the lock.
 - **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `revoke`, `lock`, `status`, `list`, `get`, `resolve`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `kred lock`. The messages for `lock` and `status` never change, so both work across versions.
 - **Cache:** the daemon keeps record names for each unlocked vault, and values for records it has fetched. It refreshes every 5 minutes, and after each write. A refresh builds a new snapshot and swaps it in, so reads never see a partial vault.
 - **Performance target:** warm `kred get` under 0.5 s at p95.
@@ -396,6 +396,7 @@ A grant is permission to use part of a vault for a limited time. Every read or w
 
 - With no manifest and no `--vault`, `kred auth` fails with USAGE.
 - Each grant expires after `--idle` without use (default 15m), or `--ttl` after it was issued (default 8h).
+- A new grant re-reads the host config, and drops grants for vaults whose root has changed.
 - Running `kred auth` again adds a grant. For the same vault or manifest path, it replaces the old one. It also fetches changes made elsewhere.
 - A manifest grant covers the exact URIs of the manifest's records, read only as written. If several grants cover a request, the one with the fewest records is used, and only its idle timer is reset.
 - A changed manifest needs `kred allow`, then `kred auth`.
