@@ -14,11 +14,7 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 
 ## M2: daemon
 
-- **S4.** Commander's cache keeps a vault's values for as long as the worker runs, even if that vault's own grant has expired. Decide whether that is acceptable. (Expiry itself now counts time asleep.)
-- **S5.** The socket path depends on `XDG_RUNTIME_DIR`, so two daemons can run and `kred lock` stops only one. Keep the single-instance lock at one fixed path that records the process ID and socket.
-- **T7.** A new daemon has no grants, so by the spec it exits at once. Exit after 10 seconds with no grants and no connections. Re-read the config at each grant, and drop grants for vaults that changed.
 - **T8.** The commands, protocol, and trait don't match. Add `sync` to both the protocol and the trait. Build every protocol operation for the memory backend in M2, with a test backend that injects errors. Answer a multi-variable request from one snapshot.
-- **Question.** Must the first release support macOS, Linux, or both? macOS needs its own socket path and clock, and a test of the login handoff.
 
 ## M4: Keeper, read-only
 

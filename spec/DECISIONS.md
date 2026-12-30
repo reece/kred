@@ -96,3 +96,10 @@
 | Errors stay JSON on a terminal. There is no `get --out` or `config init`. | Not needed yet (E4, E6, E8). |
 | `run` and `env` report the first failing variable. | Simpler (E5). |
 | Old logs are moved aside at 10 MB or 30 days, and removed 60 days after that. | No entry is kept for more than 90 days. |
+
+## Made by Claude for the daemon
+
+| Decision | Reason |
+|---|---|
+| The first release supports only Linux. | The owner uses Linux. macOS needs another socket path and clock, and a test of the login. |
+| The Keeper worker keeps every vault's values in memory while any vault is unlocked. | It has one copy of the whole Keeper account. The daemon still refuses requests for a locked vault (S4). |

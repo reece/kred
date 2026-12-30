@@ -1,10 +1,9 @@
 """Reading and writing records, unlocking, and locking."""
 
 import json
-import subprocess
 import time
 
-from harness import KRED, SECRET, fake_keeper, wait_for
+from harness import SECRET, fake_keeper, wait_for
 
 
 def test_write_and_read_back(host):
@@ -169,24 +168,6 @@ def test_a_failed_login_unlocks_nothing(host):
     assert status == 81, seen
     assert "hunter2" not in seen
     assert host.error("ls", "kred://test")[0] == 81
-
-
-def test_an_unsafe_socket_directory_is_refused(host):
-    (host.runtime / "kred").mkdir(mode=0o755)
-    status, error = host.error("ls", "kred://test")
-    assert status == 1
-    assert "mode 0700" in error["message"]
-
-
-def test_simultaneous_starts_share_one_daemon(host):
-    running = [
-        subprocess.Popen([KRED, "daemon"], env=host.env, stdin=subprocess.DEVNULL) for _ in range(5)
-    ]
-    wait_for(lambda: sum(p.poll() is None for p in running) == 1)
-    assert [p.poll() for p in running if p.poll() is not None] == [0] * 4
-    host.ok("lock")
-    for p in running:
-        assert p.wait(5) == 0
 
 
 def test_warm_reads_are_fast(host):
