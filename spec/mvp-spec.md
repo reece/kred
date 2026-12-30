@@ -1,18 +1,18 @@
-# cred MVP spec
+# kred MVP spec
 
 Status: draft v0.8. Executable by an agent in milestone order. Stop at each HUMAN GATE.
 
 ## 0. Summary
 
-`cred` is a Rust CLI, with Python bindings to follow, that exposes secret records through `cred://` URIs. It supports multiple backends behind one interface: keeper (personal account, through Keeper Commander), local, and in-memory.
+`kred` is a Rust CLI, with Python bindings to follow, that exposes secret records through `kred://` URIs. It supports multiple backends behind one interface: keeper (personal account, through Keeper Commander), local, and in-memory.
 
 One daemon owns every vault. The CLI and the Python bindings are its clients.
 
 ```
-cred (CLI) ───────┐
+kred (CLI) ───────┐
 Python bindings ──┤ Unix socket, same UID only
                   ▼
-            cred daemon (Rust)
+            kred daemon (Rust)
             ├─ grants, timeouts, cache, audit log
             ├─ memory backend
             ├─ local backend (encrypted file)
@@ -23,11 +23,11 @@ The first release is Keeper-only, headed, and read-only (gate G3). Later milesto
 
 ### 0.1 Anticipated example uses
 
-Host config (`~/.config/cred/config.toml`), set once per host:
+Host config (`~/.config/kred/config.toml`), set once per host:
 
 ```toml
 [backends.keeper]
-python = "/home/me/.local/share/cred/keeper-worker/.venv/bin/python"
+python = "/home/me/.local/share/kred/keeper-worker/.venv/bin/python"
 
 [vaults."MyCo/prd"]
 backend = "keeper"
@@ -37,8 +37,8 @@ root = "MyCo/prd"
 #### Example 1: Push a payload
 
 ```bash
-cred auth --vault MyCo/prd
-cred create 'cred://MyCo%2Fprd/Acme%20API' --prompt
+kred auth --vault MyCo/prd
+kred create 'kred://MyCo%2Fprd/Acme%20API' --prompt
 ```
 
 At the prompt, enter one `key=value` per line and finish with an empty line. Input is not echoed. Each accepted line is confirmed with its value masked:
@@ -48,12 +48,12 @@ app_id=********
 app_cred=********
 ```
 
-`cred create` also accepts JSON from a file or a pipe with `--from-json`. Use `cred update` when the record already exists.
+`kred create` also accepts JSON from a file or a pipe with `--from-json`. Use `kred update` when the record already exists.
 
 #### Example 2: Fetch the payload
 
 ```bash
-cred get 'cred://MyCo%2Fprd/Acme%20API'
+kred get 'kred://MyCo%2Fprd/Acme%20API'
 ```
 
 On a TTY, the values are masked:
@@ -65,60 +65,60 @@ On a TTY, the values are masked:
 To print the values on a TTY, pass `--mask=off`:
 
 ```bash
-cred get --mask=off 'cred://MyCo%2Fprd/Acme%20API'
+kred get --mask=off 'kred://MyCo%2Fprd/Acme%20API'
 ```
 
 Values are unmasked by default when stdout is piped or redirected. Unmasked output has the same shape as `--from-json` input.
 
 #### Example 3: Map the payload to environment variables
 
-`cred.toml` in the project directory:
+`kred.toml` in the project directory:
 
 ```toml
 [env]
-ACME_APP_ID = "cred://MyCo%2Fprd/Acme%20API#app_id"
-ACME_APP_SECRET = "cred://MyCo%2Fprd/Acme%20API#app_cred"
+ACME_APP_ID = "kred://MyCo%2Fprd/Acme%20API#app_id"
+ACME_APP_SECRET = "kred://MyCo%2Fprd/Acme%20API#app_cred"
 ```
 
 Approve the manifest. This is needed once, and again after any change to the file:
 
 ```bash
-cred allow
+kred allow
 ```
 
-#### Example 4: Run a deployment with `cred run`
+#### Example 4: Run a deployment with `kred run`
 
 ```bash
-cred auth --ttl 1h
-cred run -- ./deploy.sh
+kred auth --ttl 1h
+kred run -- ./deploy.sh
 ```
 
-With no `--vault`, `cred auth` unlocks only the records that `cred.toml` names. `deploy.sh` sees `ACME_APP_ID` and `ACME_APP_SECRET`.
+With no `--vault`, `kred auth` unlocks only the records that `kred.toml` names. `deploy.sh` sees `ACME_APP_ID` and `ACME_APP_SECRET`.
 
 #### Example 5: Load the variables from `.envrc`
 
 `.envrc`:
 
 ```bash
-watch_file .envrc.cred cred.toml
-source .envrc.cred || return 1
+watch_file .envrc.kred kred.toml
+source .envrc.kred || return 1
 ```
 
-`.envrc.cred`:
+`.envrc.kred`:
 
 ```bash
-_cred_out="$(cred env --shell sh)" || { unset _cred_out; echo "cred env failed" >&2; return 1; }
-eval "$_cred_out"
-unset _cred_out
+_kred_out="$(kred env --shell sh)" || { unset _kred_out; echo "kred env failed" >&2; return 1; }
+eval "$_kred_out"
+unset _kred_out
 ```
 
-The output is captured before `eval` because `eval "$(cred env)"` succeeds even when `cred env` fails. Neither file contains values, so both can be committed. After rotating a credential, run `direnv reload`.
+The output is captured before `eval` because `eval "$(kred env)"` succeeds even when `kred env` fails. Neither file contains values, so both can be committed. After rotating a credential, run `direnv reload`.
 
 ## 1. Scope
 
 In scope:
 - Key-value access to records by name, as JSON or as single field values.
-- The `cred://` URI scheme (section 3).
+- The `kred://` URI scheme (section 3).
 - A daemon that owns all vaults, with scoped, expiring access (section 7).
 - Environment injection from an approved manifest (section 5).
 - Backends, one at a time: memory, keeper (personal account), local.
@@ -128,7 +128,7 @@ In scope:
 Out of scope:
 - Commits and timestamps (`@rev`).
 - Templating.
-- Per-path permissions for other users. Keeper enforces sharing; `cred` stores no sharing rules.
+- Per-path permissions for other users. Keeper enforces sharing; `kred` stores no sharing rules.
 - Backends other than the three above.
 - Windows support.
 - Pushing secrets to deployment platforms.
@@ -141,7 +141,7 @@ Out of scope:
   2. list and read records by folder;
   3. create, update, move, and delete records in a dedicated test folder.
 - **G2 (HUMAN GATE, M0).** Using the `keeper` CLI and the worker on the same machine must not invalidate either login.
-- **G3 (HUMAN GATE, after M4). First release.** The owner uses `cred` daily before work continues. The order of later milestones may change here.
+- **G3 (HUMAN GATE, after M4). First release.** The owner uses `kred` daily before work continues. The order of later milestones may change here.
 - Toolchain: Rust 1.87 or later. The Keeper worker needs Python 3.10 or later and `keepercommander`, installed from a hash-pinned lockfile.
 
 If G1 or G2 fails, stop and report. Do not change the backend without a revised spec.
@@ -149,7 +149,7 @@ If G1 or G2 fails, stop and report. Do not change the backend without a revised 
 ## 3. URI
 
 ```
-uri      = "cred://" vault [ "/" ( uid-ref / path ) [ "#" field ] ]
+uri      = "kred://" vault [ "/" ( uid-ref / path ) [ "#" field ] ]
 uid-ref  = "~" 1*( ALPHA / DIGIT / "-" / "_" )      ; selects a record by backend ID
 path     = name *( "/" name )
 vault    = name
@@ -161,7 +161,7 @@ field    = field name (section 4), never percent-encoded
 Encoding:
 - The canonical form percent-encodes every UTF-8 byte of a name except `A-Z a-z 0-9 - . _ ~`, with uppercase hex digits. A `~` at the start of a name is also encoded, as `%7E`. Nothing else is encoded, so each record path has exactly one canonical spelling.
 - Parsing order: cut at the first `#`, split the rest on `/`, then percent-decode each part. Empty parts, a trailing `/`, a bad `%` sequence, and invalid UTF-8 are errors.
-- Names are stored and displayed decoded. `cred ls --uri` prints canonical, percent-encoded URIs.
+- Names are stored and displayed decoded. `kred ls --uri` prints canonical, percent-encoded URIs.
 
 Names:
 - The first part is the vault. Middle names are folders. The last is the record name.
@@ -170,14 +170,14 @@ Names:
 
 Typed input:
 - On the command line, names after the vault may be typed unencoded, except for `#`, `%`, and a `~` at the start.
-- The path is first read as written, with every `/` as a separator. If that names a record, it is used. Only if it doesn't, `cred` tries reading some `/` characters as part of a name. One match is used. More than one fails with AMBIGUOUS and lists the canonical candidates.
-- The vault name itself must be encoded. If `cred://MyCo/prd/...` fails with UNMAPPED_VAULT and a configured vault name matches the start of the path, the error suggests `cred://MyCo%2Fprd/...`.
+- The path is first read as written, with every `/` as a separator. If that names a record, it is used. Only if it doesn't, `kred` tries reading some `/` characters as part of a name. One match is used. More than one fails with AMBIGUOUS and lists the canonical candidates.
+- The vault name itself must be encoded. If `kred://MyCo/prd/...` fails with UNMAPPED_VAULT and a configured vault name matches the start of the path, the error suggests `kred://MyCo%2Fprd/...`.
 - Manifests accept canonical URIs only, and read them only as written, so their meaning can't change when a folder is added.
 
 ### 3.1 Host configuration
 
-- **Location:** `$XDG_CONFIG_HOME/cred/config.toml`, defaulting to `~/.config/cred/config.toml`. The file is per host.
-- **Permissions:** mode 0600 and owned by the current user. `cred` refuses to run otherwise.
+- **Location:** `$XDG_CONFIG_HOME/kred/config.toml`, defaulting to `~/.config/kred/config.toml`. The file is per host.
+- **Permissions:** mode 0600 and owned by the current user. `kred` refuses to run otherwise.
 - **Vaults:** each `[vaults.NAME]` table names a backend and its options. An unlisted vault fails with UNMAPPED_VAULT, and the error shows the table to add. There are no built-in vaults.
 - **Keeper vaults:** `root` is required. It is a folder path with the same encoding as a URI path, so `MyCo/prd` means folder `prd` inside folder `MyCo`. Use `root = ""` for the whole Keeper vault.
 - **Keeper worker:** `[backends.keeper] python` is required if any vault uses keeper. It is the absolute path of the worker's Python interpreter.
@@ -191,7 +191,7 @@ Example:
 mask = "auto"
 
 [backends.keeper]
-python = "/home/me/.local/share/cred/keeper-worker/.venv/bin/python"
+python = "/home/me/.local/share/kred/keeper-worker/.venv/bin/python"
 
 [vaults.personal]
 backend = "keeper"
@@ -211,7 +211,7 @@ backend = "memory"
 
 `root` is an access boundary. Every operation carries a vault name, and the daemon and the Keeper worker both refuse any record or destination folder outside that vault's root, including `~uid` references. The error is NOT_FOUND.
 
-Roots may overlap, as `personal` and `MyCo/prd` do here. A record is then reachable through either vault. `cred config check` reports overlaps.
+Roots may overlap, as `personal` and `MyCo/prd` do here. A record is then reachable through either vault. `kred config check` reports overlaps.
 
 ### 3.2 Record scope
 
@@ -220,7 +220,7 @@ A record holds what authenticates a client to a service, plus the identifiers th
 1. **Authentication:** it is needed to authenticate, or its leak alone would enable access.
 2. **Coupling:** it must change when the credential changes.
 
-Anything else is configuration and belongs outside `cred`.
+Anything else is configuration and belongs outside `kred`.
 
 | Field | In a record? | Reason |
 |---|---|---|
@@ -263,7 +263,7 @@ Schema (`schemas/record.schema.json`):
 
 Rules:
 - Empty fields are omitted from output. `null` is rejected on input.
-- `update` changes only the fields given. `--unset FIELD` removes one. Data that `cred` doesn't map is preserved.
+- `update` changes only the fields given. `--unset FIELD` removes one. Data that `kred` doesn't map is preserved.
 - `create` and `update` reject the value `********`, so masked output can't overwrite a credential.
 - Values are never accepted on argv, which leaks into shell history and the process list.
 
@@ -280,14 +280,14 @@ Other rules:
 - Keeper values are arrays. No elements means the field is empty. One string becomes a string. Several strings become an array.
 - Values that aren't strings (for example `passkey` or `host` objects) are listed by name but can't be read or written. Reading one fails with UNSUPPORTED. Reading the whole record omits them and names them in a warning on stderr.
 - Build folders from UIDs and parent UIDs, never by splitting path strings.
-- `cred create` makes records of type `login`. Fields that type doesn't define go in `custom[]`, with the input name stored unchanged as the label. Input names that start with `custom.` are rejected.
+- `kred create` makes records of type `login`. Fields that type doesn't define go in `custom[]`, with the input name stored unchanged as the label. Input names that start with `custom.` are rejected.
 
 ### 4.2 Errors
 
 Errors go to stderr as JSON. They never contain values, tracebacks, or Commander's exception text.
 
 ```json
-{"error": {"code": "AUTH_REQUIRED", "message": "...", "hint": "cred auth", "candidates": []}}
+{"error": {"code": "AUTH_REQUIRED", "message": "...", "hint": "kred auth", "candidates": []}}
 ```
 
 | Exit | Code | Meaning |
@@ -307,19 +307,19 @@ Errors go to stderr as JSON. They never contain values, tracebacks, or Commander
 
 ## 5. Field-to-environment mapping
 
-`cred.toml` maps environment variable names to canonical URIs:
+`kred.toml` maps environment variable names to canonical URIs:
 
 ```toml
 [env]
-B2_APP_ID = "cred://personal/Secrets/My%20API%20Credentials#login"
-DB_PASSWORD = "cred://personal/Work/db%20prod#password"
+B2_APP_ID = "kred://personal/Secrets/My%20API%20Credentials#login"
+DB_PASSWORD = "kred://personal/Work/db%20prod#password"
 
 [expand]
-"cred://personal/Secrets/My%20API%20Credentials" = "B2_"   # B2_LOGIN, B2_PASSWORD, B2_PROJECT
+"kred://personal/Secrets/My%20API%20Credentials" = "B2_"   # B2_LOGIN, B2_PASSWORD, B2_PROJECT
 ```
 
 - `[expand]` adds every field of a record as the prefix plus the uppercase field name, with `.` replaced by `_`. An `[env]` entry overrides an expanded one. Any other collision is an error.
-- Discovery uses the nearest `cred.toml` in the working directory or its parents. Files are never merged. `--manifest PATH` overrides discovery. Errors name the file used.
+- Discovery uses the nearest `kred.toml` in the working directory or its parents. Files are never merged. `--manifest PATH` overrides discovery. Errors name the file used.
 - Unknown top-level tables and keys are errors.
 - A missing field, or a value that isn't a single string, is an error.
 
@@ -329,36 +329,36 @@ Variable names must match `[A-Za-z_][A-Za-z0-9_]*`, checked after expansion. The
 
 A manifest from a cloned repository could request any mapped vault, so it must be approved before use.
 
-- `cred allow [PATH]` lists every variable and URI in the manifest and asks for confirmation. It requires a TTY. It records the file's real path and SHA-256 in `$XDG_STATE_HOME/cred/allowed/`.
-- `cred deny [PATH]` removes the approval.
+- `kred allow [PATH]` lists every variable and URI in the manifest and asks for confirmation. It requires a TTY. It records the file's real path and SHA-256 in `$XDG_STATE_HOME/kred/allowed/`.
+- `kred deny [PATH]` removes the approval.
 - `auth` (without `--vault`), `run`, and `env` fail with NOT_ALLOWED if the manifest is unapproved or has changed. This applies to `--manifest` too.
 - Each command reads the file once, and hashes and parses the same bytes.
 
 ### 5.2 Commands
 
-- `cred run -- CMD...` resolves every variable, then replaces itself with `CMD` using `exec`. Signals and exit status are therefore the command's own.
-- `cred env` prints shell-quoted `export` lines. It resolves everything before printing anything. It refuses to write to a TTY unless `--mask=off` is given.
+- `kred run -- CMD...` resolves every variable, then replaces itself with `CMD` using `exec`. Signals and exit status are therefore the command's own.
+- `kred env` prints shell-quoted `export` lines. It resolves everything before printing anything. It refuses to write to a TTY unless `--mask=off` is given.
 - Neither command ever outputs or injects masked values.
 
 ## 6. CLI
 
 | Command | Behavior | Milestone |
 |---|---|---|
-| `cred auth [--vault NAME]... [--idle 15m] [--ttl 8h]` | Unlock the manifest's records, or whole vaults (section 7.1). | M3 |
-| `cred lock` | Drop all grants and stop the daemon. | M3 |
-| `cred status` | Show current grants, their expiry, and versions. | M3 |
-| `cred ls [URI] [--uri]` | With no URI, list configured vaults and their backends; memory vaults are marked `(ephemeral)`. With a URI, list record and field names. | M3 |
-| `cred get URI` | Print a record as JSON, or a `#field` as its bare value. | M3 |
-| `cred allow [PATH]`, `cred deny [PATH]` | Approve a manifest, or remove its approval. | M3 |
-| `cred run [--manifest PATH] -- CMD...` | Section 5.2. | M3 |
-| `cred env [--manifest PATH] [--shell sh\|fish]` | Section 5.2. | M3 |
-| `cred config check` | Validate the host config and worker path, and the manifest if one is found. Report effective defaults and overlapping roots. Reads no values. | M3 |
-| `cred create URI (--prompt \| --from-json FILE\|-)` | Create a record. | M5 |
-| `cred update URI [--prompt \| --from-json FILE\|-] [--unset FIELD]...` | Change fields. | M5 |
-| `cred delete URI`, `cred purge URI` | Move to trash, or delete permanently. | M6 |
-| `cred logs [--since DURATION] [--event NAME]` | Read the audit log. | M10 |
+| `kred auth [--vault NAME]... [--idle 15m] [--ttl 8h]` | Unlock the manifest's records, or whole vaults (section 7.1). | M3 |
+| `kred lock` | Drop all grants and stop the daemon. | M3 |
+| `kred status` | Show current grants, their expiry, and versions. | M3 |
+| `kred ls [URI] [--uri]` | With no URI, list configured vaults and their backends; memory vaults are marked `(ephemeral)`. With a URI, list record and field names. | M3 |
+| `kred get URI` | Print a record as JSON, or a `#field` as its bare value. | M3 |
+| `kred allow [PATH]`, `kred deny [PATH]` | Approve a manifest, or remove its approval. | M3 |
+| `kred run [--manifest PATH] -- CMD...` | Section 5.2. | M3 |
+| `kred env [--manifest PATH] [--shell sh\|fish]` | Section 5.2. | M3 |
+| `kred config check` | Validate the host config and worker path, and the manifest if one is found. Report effective defaults and overlapping roots. Reads no values. | M3 |
+| `kred create URI (--prompt \| --from-json FILE\|-)` | Create a record. | M5 |
+| `kred update URI [--prompt \| --from-json FILE\|-] [--unset FIELD]...` | Change fields. | M5 |
+| `kred delete URI`, `kred purge URI` | Move to trash, or delete permanently. | M6 |
+| `kred logs [--since DURATION] [--event NAME]` | Read the audit log. | M10 |
 
-Masking applies to `cred get`:
+Masking applies to `kred get`:
 - `--mask auto|on|off`. `auto` masks only when stdout is a TTY.
 - A masked value is always `********`, whatever its length.
 
@@ -378,15 +378,15 @@ On a TTY, control characters and bidirectional overrides in names and values are
 
 ## 7. Daemon
 
-The daemon is the `cred` binary running in the background. `cred auth` starts it. It exits when no grants remain.
+The daemon is the `kred` binary running in the background. `kred auth` starts it. It exits when no grants remain.
 
-- **Socket:** `$XDG_RUNTIME_DIR/cred/cred.sock`. If that variable is unset, `/tmp/cred-$UID/cred.sock`, and `cred auth` prints the path. The socket is mode 0600.
+- **Socket:** `$XDG_RUNTIME_DIR/kred/kred.sock`. If that variable is unset, `/tmp/kred-$UID/kred.sock`, and `kred auth` prints the path. The socket is mode 0600.
 - **Directory:** created with mode 0700. If it already exists and is a symlink, has another owner, or has another mode, fail. Never repair it.
 - **Peer check:** both sides verify that the other has the same UID before sending anything (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
 - **Single instance:** the daemon holds a file lock for its lifetime. It replaces a stale socket only while holding the lock.
-- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `lock`, `status`, `list`, `get`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `cred lock`.
+- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `lock`, `status`, `list`, `get`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `kred lock`.
 - **Cache:** the daemon keeps record names for each unlocked vault, and values for records it has fetched. It refreshes every 5 minutes, and after each write. A refresh builds a new snapshot and swaps it in, so reads never see a partial vault.
-- **Performance target:** warm `cred get` under 0.5 s at p95.
+- **Performance target:** warm `kred get` under 0.5 s at p95.
 
 ### 7.1 Grants
 
@@ -394,28 +394,28 @@ A grant is permission to use part of a vault for a limited time. Every read or w
 
 | Command | Grant covers | Operations |
 |---|---|---|
-| `cred auth` | The records named by the approved manifest | Read |
-| `cred auth --vault NAME` | All records in that vault | All |
+| `kred auth` | The records named by the approved manifest | Read |
+| `kred auth --vault NAME` | All records in that vault | All |
 
-- With no manifest and no `--vault`, `cred auth` fails with USAGE.
+- With no manifest and no `--vault`, `kred auth` fails with USAGE.
 - Each grant expires after `--idle` without use (default 15m), or `--ttl` after it was issued (default 8h).
-- Running `cred auth` again adds a grant. For the same scope, it replaces the old one.
-- A changed manifest needs `cred allow`, then `cred auth`.
-- Grants apply to the whole user session, not to one shell or project. A process running in a dev project can use a prd grant that is still active elsewhere. Use `cred lock` or a short `--ttl` to limit this.
+- Running `kred auth` again adds a grant. For the same scope, it replaces the old one.
+- A changed manifest needs `kred allow`, then `kred auth`.
+- Grants apply to the whole user session, not to one shell or project. A process running in a dev project can use a prd grant that is still active elsewhere. Use `kred lock` or a short `--ttl` to limit this.
 
 ### 7.2 Keeper worker
 
 The worker is a Python process that wraps Commander. It is single-threaded, and only the daemon talks to it.
 
 Login:
-1. `cred auth` starts the worker on the user's terminal, connected to one end of a socket pair.
+1. `kred auth` starts the worker on the user's terminal, connected to one end of a socket pair.
 2. Commander resumes its persistent login, or prompts for the password, 2FA, or device approval.
-3. The worker detaches from the terminal, and `cred auth` passes the other end of the socket pair to the daemon.
+3. The worker detaches from the terminal, and `kred auth` passes the other end of the socket pair to the daemon.
 4. The worker exits when the daemon closes the connection, which happens when no Keeper grants remain.
 
 Rules:
 - Start it with Python's `-I` flag, working directory `/`, and an allowlisted environment: `HOME`, `USER`, `LANG`, `TERM`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`.
-- It uses its own Commander config path, `$XDG_STATE_HOME/cred/keeper/config.json`, and its own device registration.
+- It uses its own Commander config path, `$XDG_STATE_HOME/kred/keeper/config.json`, and its own device registration.
 - Session credentials must be in the OS keychain. Commander falls back to writing them in plain text to its config file when the keychain is unavailable. The worker checks the keychain before login and checks the file after. If credentials are in the file, it deletes the file and fails.
 - Never call Commander's `logout`, which would end the persistent login. Never enable its debug option.
 - If the Keeper session expires, try one non-interactive resume. If that fails, drop the Keeper grants and return AUTH_REQUIRED.
@@ -428,12 +428,12 @@ The daemon opens the store and holds its key, so grants, `lock`, timeouts, and a
 ```toml
 [vaults.local]
 backend = "local"
-path = "~/.local/share/cred/local.enc"
+path = "~/.local/share/kred/local.enc"
 key = "gnome-keyring"          # or "passphrase"
 ```
 
 - `gnome-keyring` reads the key from the login keyring, without a prompt while it is unlocked. The keyring normally stays unlocked until logout, not screen lock.
-- `passphrase` derives the key with argon2id. `cred auth` prompts for it.
+- `passphrase` derives the key with argon2id. `kred auth` prompts for it.
 - One file, mode 0600, encrypted with XChaCha20-Poly1305 and a new random nonce for every save. The header (format version, store ID, key-derivation parameters, salt, nonce) is authenticated.
 - Argon2id parameters: 64 MiB, 3 passes, 4 lanes, 128-bit salt. Reject out-of-range parameters in a file before using them.
 - Writes are atomic: temporary file, fsync, rename. The temporary file contains only ciphertext.
@@ -443,7 +443,7 @@ key = "gnome-keyring"          # or "passphrase"
 
 Use over SSH, where no keyring is available.
 
-- `cred auth --headless` prompts for the local store passphrase, a Keeper login, or both, depending on the vaults requested.
+- `kred auth --headless` prompts for the local store passphrase, a Keeper login, or both, depending on the vaults requested.
 - **Unresolved:** Commander stores its device token, private key, and session-resume code in a plain file when no keychain exists. M8 must either keep these in memory only, or keep only the device token and key in a 0600 file. Report the options for a human decision before building it.
 - Until then, resolve values on the laptop and send them to the host.
 - Cron and CI are not supported, because they can't answer a prompt.
@@ -464,23 +464,23 @@ pub trait Backend: Send + Sync {
 
 - `RecordRef` includes the vault. An operation a backend doesn't support returns UNSUPPORTED.
 - The memory backend lives in the daemon. Its contents last until the daemon exits.
-- `cred delete` moves the record to `_trash/<original folder path>/` inside the vault's root, and adds the UID to the name if it is already taken. `get`, `run`, and `env` refuse records in `_trash/`.
-- `cred purge` requires typed confirmation on a TTY. Its output says that Keeper may keep the record and its history, and that a leaked credential must be rotated at its issuer.
+- `kred delete` moves the record to `_trash/<original folder path>/` inside the vault's root, and adds the UID to the name if it is already taken. `get`, `run`, and `env` refuse records in `_trash/`.
+- `kred purge` requires typed confirmation on a TTY. Its output says that Keeper may keep the record and its history, and that a leaked credential must be rotated at its issuer.
 
 ## 9. Repository
 
-New repo, `~/src/cred`:
+New repo, `~/src/kred`:
 
 ```
-Cargo.toml              # workspace; package `reece-cred`, library and binary `cred`
-crates/cred-core/       # URI, model, config, manifest, protocol, backend trait
-crates/cred-cli/        # binary `cred`: CLI and daemon
-crates/cred-py/         # Python module `cred` (M9)
+Cargo.toml              # workspace; package, library and binary `kred`
+crates/kred-core/       # URI, model, config, manifest, protocol, backend trait
+crates/kred-cli/        # binary `kred`: CLI and daemon
+crates/kred-py/         # Python module `kred` (M9)
 keeper-worker/          # Python package, pyproject.toml, hash-pinned lockfile
 schemas/                # JSON schemas
 spec/                   # mvp-spec.md (this file), DECISIONS.md, FINDINGS.md
 docs/                   # design.md, written during implementation to describe what exists
-tests/                  # integration tests; live tests need CRED_LIVE=1
+tests/                  # integration tests; live tests need KRED_LIVE=1
 ```
 
 Install the worker with `uv sync --locked` in `keeper-worker/`, then set `[backends.keeper] python`.
@@ -495,9 +495,9 @@ Each milestone ends with passing tests and a commit.
 - **M2 Daemon with the memory backend.** Socket, protocol, grants, cache, audit log (section 11.2).
   - Accept: tests for idle and TTL expiry, a foreign UID in each direction, a pre-existing bad socket directory, a stale socket, two simultaneous starts, a version mismatch, and access outside a grant. The canary test passes.
 - **M3 CLI on the memory backend.** The commands marked M3. Tests add records through the protocol.
-  - Accept: tests for every exit code; masking by TTY and flag; `run` passes through exit status and signals; values with spaces, quotes, `$`, and newlines survive `env`; the Example 5 snippet fails when `cred env` fails; a changed manifest is refused; invalid and rejected variable names are refused.
+  - Accept: tests for every exit code; masking by TTY and flag; `run` passes through exit status and signals; values with spaces, quotes, `$`, and newlines survive `env`; the Example 5 snippet fails when `kred env` fails; a changed manifest is refused; invalid and rejected variable names are refused.
 - **M4 Keeper backend, read-only.** Worker, login handoff, `root` enforcement.
-  - Accept: live tests for `auth`, `ls`, `get`, `run`; warm `cred get` p95 under 0.5 s; a `~uid` outside `root` is NOT_FOUND; login fails if the keychain is unavailable, and leaves no credentials on disk; a planted `json.py` in the working directory is not imported. Write the README with install steps and known limitations.
+  - Accept: live tests for `auth`, `ls`, `get`, `run`; warm `kred get` p95 under 0.5 s; a `~uid` outside `root` is NOT_FOUND; login fails if the keychain is unavailable, and leaves no credentials on disk; a planted `json.py` in the working directory is not imported. Write the README with install steps and known limitations.
 - **G3 First release.**
 - **M5 Create and update.** Memory and Keeper. Includes `--prompt`.
   - Accept: unmapped Keeper data survives an update; an edit made elsewhere gives CONFLICT, not data loss; each prompt rule has a test; prompted values never reach the terminal.
@@ -506,7 +506,7 @@ Each milestone ends with passing tests and a commit.
   - Accept: a changed byte anywhere in the file fails to open; killing the process during a write leaves the previous file intact; a wrong passphrase fails cleanly.
 - **M8 Headless use.** Section 7.4.
 - **M9 Python bindings.** A client of the daemon.
-- **M10 `cred logs`.**
+- **M10 `kred logs`.**
 
 ## 11. Security requirements
 
@@ -525,10 +525,10 @@ Each milestone ends with passing tests and a commit.
 - Accidental access to one vault or environment while working in another, within the limit described in section 7.1.
 
 **Does not protect against:**
-- A compromised user account. Any process running as the user, including an AI agent, can use an active grant, run `cred auth` where the login resumes without a password, edit the config or approvals, or edit the audit log.
-- Root, or several people sharing one UID. Don't use `cred` on shared accounts.
+- A compromised user account. Any process running as the user, including an AI agent, can use an active grant, run `kred auth` where the login resumes without a password, edit the config or approvals, or edit the audit log.
+- Root, or several people sharing one UID. Don't use `kred` on shared accounts.
 - Whatever an approved command or its children do with their environment. Same-UID processes can also read it from `/proc/<pid>/environ`.
-- Values loaded by direnv, which stay in the shell and pass to every later child. Prefer `cred run` for production.
+- Values loaded by direnv, which stay in the shell and pass to every later child. Prefer `kred run` for production.
 - Terminal scrollback, redirected output, and agent transcripts.
 - Values lingering in the Python worker's memory, which can't be reliably erased, or in swap.
 - A compromised Keeper service or Commander package. The lockfile pins hashes but doesn't vet the code.
@@ -537,12 +537,12 @@ Each milestone ends with passing tests and a commit.
 
 ### 11.2 Logging
 
-The daemon writes both logs as JSON lines in `$XDG_STATE_HOME/cred/` (directory 0700, files 0600):
+The daemon writes both logs as JSON lines in `$XDG_STATE_HOME/kred/` (directory 0700, files 0600):
 - **`audit.jsonl`, always on:** grants issued, denied, and expired; `lock`; every read and write.
-- **`debug.jsonl`, off by default:** timings and error codes. Enabled with `cred auth --debug-log`, for that daemon's lifetime.
+- **`debug.jsonl`, off by default:** timings and error codes. Enabled with `kred auth --debug-log`, for that daemon's lifetime.
 
 ```json
-{"ts":"2026-12-30T18:24:01Z","event":"get","uri":"cred://personal/Secrets/My%20API%20Credentials#password","manifest":null,"result":"ok","latency_ms":41,"backend":"keeper","client_uid":1000,"client_pid":48211}
+{"ts":"2026-12-30T18:24:01Z","event":"get","uri":"kred://personal/Secrets/My%20API%20Credentials#password","manifest":null,"result":"ok","latency_ms":41,"backend":"keeper","client_uid":1000,"client_pid":48211}
 ```
 
 - Never log values, passphrases, tokens, keys, or backend responses.
@@ -553,8 +553,8 @@ The daemon writes both logs as JSON lines in `$XDG_STATE_HOME/cred/` (directory 
 
 ## 12. Naming
 
-- The crate and Python distribution are `reece-cred`. The library, binary, and Python module are `cred`. The URI scheme is `cred`.
-- `reece-cred` was free on crates.io and PyPI when checked. Check again before publishing, and check whether another package provides a `cred` Python module.
+- The crate, library, binary, Python distribution, Python module and URI scheme are all named `kred`.
+- `kred` was free on crates.io and PyPI on 2026-12-30. Check again before publishing, and check whether another package provides a `kred` Python module.
 
 ## 13. Open questions for M0
 
@@ -579,14 +579,14 @@ Nothing in this section is in the MVP.
 
 ### 15.1 Questions
 
-- **Deployment environments.** How does one project switch between local, dev, and prd? Today, use one manifest per environment, such as `cred.dev.toml` and `cred.prd.toml`, with `--manifest`. Profile tables in a single `cred.toml` could be added later without breaking existing files, because unknown tables are errors now.
+- **Deployment environments.** How does one project switch between local, dev, and prd? Today, use one manifest per environment, such as `kred.dev.toml` and `kred.prd.toml`, with `--manifest`. Profile tables in a single `kred.toml` could be added later without breaking existing files, because unknown tables are errors now.
 
 ### 15.2 Proposed features
 
-- **Service definitions.** A library of known services, defined in YAML and validated by JSON Schema. Each lists required and optional fields and suggested variable names, with a source link and a last-verified date. Each authentication method is its own definition, such as `github.pat`. Users can add their own. `cred create --service` would check input against the definition.
+- **Service definitions.** A library of known services, defined in YAML and validated by JSON Schema. Each lists required and optional fields and suggested variable names, with a source link and a last-verified date. Each authentication method is its own definition, such as `github.pat`. Users can add their own. `kred create --service` would check input against the definition.
 - **Default mappings.** `include_default_mapping` would apply a service definition's suggested variable names. It would be set in `[defaults]` in the host config and overridden per manifest. Default `false`.
-- **Field sensitivity.** A required annotation on each field in a service definition, such as `x-cred-sensitivity: secret`. `secret` fields are masked, `identifier` fields are not, and `config` fields are rejected.
-- **Metadata output.** `cred get --meta` would add a `_meta` key with the URI, name, folder, UID, and a timestamp.
+- **Field sensitivity.** A required annotation on each field in a service definition, such as `x-kred-sensitivity: secret`. `secret` fields are masked, `identifier` fields are not, and `config` fields are rejected.
+- **Metadata output.** `kred get --meta` would add a `_meta` key with the URI, name, folder, UID, and a timestamp.
 - **Per-use confirmation.** A vault option that asks for approval each time a manifest or command uses the vault.
 - **Leases.** Short-lived, narrowly scoped tokens for cron and CI.
 - **More backends.** 1Password, AWS Secrets Manager, and an age-encrypted file.

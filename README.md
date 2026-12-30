@@ -1,6 +1,6 @@
-# cred
+# kred
 
-A local CLI and daemon that resolve `cred://` URIs to credentials in Keeper and other vaults.
+A local CLI and daemon that resolve `kred://` URIs to credentials in Keeper and other vaults.
 
 Status: design only. No code yet.
 
