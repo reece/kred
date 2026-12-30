@@ -16,17 +16,7 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 
 - **T5, blocker.** Add `[backends.keeper] user` and an optional `server`. Reuse a live worker, and hold a lock during login.
   - **Question:** if persistent login is off, may `kred` offer to turn it on? Recommended, with an explanation and a confirmation, because it affects the owner's other devices.
-- **S2, blocker.** Overlapping roots defeat the boundary between environments. In the section 3.1 example, unlocking `personal` also unlocks `MyCo/prd`.
-  - **Question:** should a nested vault be reachable only through the inner vault? Recommended.
-- **S3.** One Keeper record can be linked into several folders, and folder names needn't be unique. Require `root` to match exactly one folder. Refuse writes to a record that is also linked outside the vault.
 - **S11.** `uv sync` installs the worker as editable, so it runs from the git checkout. Use `--no-editable --no-dev` outside any checkout, and pin the build tool.
-- **T9.** A blocked worker can outlive `kred lock` by minutes. Add a watchdog thread, fail on throttling, and set deadlines.
-- **T10.** The terminal handoff works on Linux if the worker starts in `kred auth`'s process group, then calls `setsid()` and redirects its standard streams. Specify this, and the use of `SCM_RIGHTS`.
-
-## M5: create and update
-
-- **T11.** Commander's `update_record` rebuilds the record and can drop other data. Patch the decrypted record JSON directly.
-- **T12.** Conflict detection uses a cached revision. Sync before each update, change only the named fields, and retry once.
 
 ## M6: delete and purge
 

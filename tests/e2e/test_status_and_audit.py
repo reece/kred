@@ -50,7 +50,7 @@ def test_config_check(host):
         "  mask is auto\n"
         "  vault My/all is all of Keeper\n"
         "  vault test is Keeper folder cred-test\n"
-        "  note: unlocking My/all also unlocks everything in test\n"
+        "  note: records in test are not also in My/all\n"
         f"  the Keeper worker is in {host.dir}/python\n"
     )
     path = write_manifest(host)

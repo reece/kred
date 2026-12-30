@@ -414,13 +414,15 @@ fn check_config() -> Result<()> {
     }
     for (outer, place) in &vaults {
         for (inner, nested) in &vaults {
-            // Two vaults with the same root are reported once.
-            if nested.backend == place.backend
-                && nested.root.starts_with(&place.root)
-                && (place != nested || outer < inner)
-            {
+            if nested.backend == place.backend && place.nested.contains(&nested.root) {
                 out += &format!(
-                    "  note: unlocking {} also unlocks everything in {}\n",
+                    "  note: records in {} are not also in {}\n",
+                    display(inner, terminal),
+                    display(outer, terminal)
+                );
+            } else if place == nested && outer < inner {
+                out += &format!(
+                    "  note: {} and {} are the same place\n",
                     display(outer, terminal),
                     display(inner, terminal)
                 );

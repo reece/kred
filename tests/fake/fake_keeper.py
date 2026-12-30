@@ -11,6 +11,7 @@ the real server.
 import base64
 import json
 import os
+import time
 from pathlib import Path
 
 import keyring.backend
@@ -112,6 +113,12 @@ class FakeKeeper:
         self._save(state)
         return uid
 
+    def link(self, uid: str, folder: str) -> None:
+        """Shows a record in one more folder."""
+        state = self.load()
+        state["placements"].append([folder, uid, state["revision"]])
+        self._save(state)
+
     def edit_record(self, uid: str, data: dict) -> None:
         state = self.load()
         record = state["records"][uid]
@@ -155,6 +162,8 @@ class FakeKeeper:
     # Protocol
 
     def execute_rest(self, context, endpoint, payload, timeout=None):
+        if self.load().get("hangs"):
+            time.sleep(60)
         state = self.load()
         state["calls"].append(endpoint)
         handler = getattr(self, "_" + endpoint.replace("/", "_"))
