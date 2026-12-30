@@ -142,7 +142,7 @@ Out of scope:
   3. create, update, move, and delete records in a dedicated test folder.
 - **G2 (HUMAN GATE, M0).** Using the `keeper` CLI and the worker on the same machine must not invalidate either login.
 - **G3 (HUMAN GATE, after M4). First release.** The owner uses `kred` daily before work continues. The order of later milestones may change here.
-- Toolchain: Rust 1.87 or later. The Keeper worker needs Python 3.10 or later and `keepercommander`, installed from a hash-pinned lockfile.
+- Toolchain: Rust 1.88 or later. The Keeper worker needs Python 3.10 or later and `keepercommander`, installed from a hash-pinned lockfile.
 
 If G1 or G2 fails, stop and report. Do not change the backend without a revised spec.
 
@@ -469,19 +469,20 @@ pub trait Backend: Send + Sync {
 
 ## 9. Repository
 
-New repo, `~/src/kred`:
+Tooling and conventions follow the `sdigest` repo.
 
 ```
-Cargo.toml              # workspace; package, library and binary `kred`
-crates/kred-core/       # URI, model, config, manifest, protocol, backend trait
-crates/kred-cli/        # binary `kred`: CLI and daemon
-crates/kred-py/         # Python module `kred` (M9)
+Cargo.toml              # one crate: package, library and binary `kred`
+justfile                # developer and CI tasks
+src/                    # URI, config, record model, daemon, CLI
 keeper-worker/          # Python package, pyproject.toml, hash-pinned lockfile
 schemas/                # JSON schemas
 spec/                   # mvp-spec.md (this file), DECISIONS.md, FINDINGS.md
-docs/                   # design.md, written during implementation to describe what exists
-tests/                  # integration tests; live tests need KRED_LIVE=1
+doc/                    # design.md, written during implementation to describe what exists
+tests/                  # end-to-end tests, and a stand-in for Keeper's server
 ```
+
+The Python bindings (M9) become a `python` feature of the same crate.
 
 Install the worker with `uv sync --locked` in `keeper-worker/`, then set `[backends.keeper] python`.
 
@@ -567,7 +568,7 @@ The daemon writes both logs as JSON lines in `$XDG_STATE_HOME/kred/` (directory 
 
 ## 14. Operating rules for the executing agent
 
-- Execute milestones in order. Stop at G1, G2, and G3.
+- Execute milestones in order. Stop at G1, G2, and G3. Exception: the first prototype is a CLI that reads and writes Keeper records, built from the parts of M0 to M5 that it needs. `DECISIONS.md` lists what it defers.
 - Before starting a milestone, settle its entries in `spec/OPEN-FINDINGS.md`.
 - If the spec is ambiguous, choose the option with the least behavior, record it in `spec/DECISIONS.md`, and continue. If the choice affects security or a file format, stop and ask.
 - Do not add features outside section 1.

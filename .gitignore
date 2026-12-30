@@ -1,7 +1,7 @@
-/target
-.venv/
-__pycache__/
 *.pyc
+.direnv/
 .env
 .env.*
-.direnv/
+.venv/
+/target
+__pycache__/

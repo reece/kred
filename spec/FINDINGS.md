@@ -28,6 +28,17 @@ Facts about Keeper Commander that bear on M0. Add spike results here.
 | Field types | Built-in fields often have a type but no label. Some values are objects, numbers, or booleans. | `record_types.py:18-61` |
 | Session expiry | Commander clears the token and raises an error. | `api.py:899-900, 928-929` |
 
+## From the prototype
+
+Checked by running Commander 18.2.2's own code against a stand-in for Keeper's server (`tests/fake/`), with no real login.
+
+| Topic | Finding |
+|---|---|
+| Keychain without a file | Login, resume, and storage work with an empty `config_filename`. Checked with a real GNOME keyring. |
+| Terminal handoff | A worker that starts in `kred auth`'s process group can call `setsid()`, drop the terminal, and keep serving after the terminal closes. |
+| Unknown attributes | Commander's `TypedRecord` drops field attributes it doesn't know, such as `privacyScreen`. `kred` updates the raw JSON instead. |
+| Folder names | `mkdir` parses its argument as a path. `kred` sends `folder_add` itself, so `/` and `..` work as names. |
+
 ## Needs a live login
 
 The questions in `mvp-spec.md` section 13, plus:

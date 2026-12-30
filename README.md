@@ -1,10 +1,81 @@
 # kred
 
-A local CLI and daemon that resolve `kred://` URIs to credentials in Keeper and other vaults.
+A command line and daemon that resolve `kred://` URIs to credentials in Keeper
+and, later, other vaults.
 
-Status: design only. No code yet.
+**Status: prototype.** It reads and writes records in a personal Keeper vault.
+It has been tested only against a stand-in for Keeper's server, not yet with a
+real login. Linux only.
 
-- [spec/mvp-spec.md](spec/mvp-spec.md): requirements and milestones. Start here.
-- [spec/DECISIONS.md](spec/DECISIONS.md): decisions and reasons.
+## Try it
+
+You need Rust, [`uv`](https://docs.astral.sh/uv/), [`just`](https://just.systems),
+and an unlocked desktop keyring. Everything here stays in one Keeper folder,
+`cred-test`, which the first `create` makes.
+
+```sh
+just install
+
+mkdir -p ~/.config/kred
+(umask 077; cat > ~/.config/kred/config.toml) <<EOF
+[backends.keeper]
+python = "$PWD/keeper-worker/.venv/bin/python"
+
+[vaults.test]
+backend = "keeper"
+root = "cred-test"
+EOF
+
+kred auth --vault test                      # asks for your Keeper login
+kred create kred://test/hello --prompt      # type key=value lines, then an empty line
+kred get --mask=off kred://test/hello
+```
+
+`kred auth` logs in as a new Keeper device, so Keeper may ask you to approve it.
+The login is separate from the `keeper` command's.
+
+## Use
+
+```sh
+kred ls                                     # vaults
+kred ls kred://test                         # records and field names
+kred get kred://test/hello                  # JSON; masked on a terminal
+kred get kred://test/hello#key              # one value
+kred create kred://test/a/b --from-json -   # JSON on stdin; makes folder a
+kred update kred://test/a/b --prompt --unset old_key
+kred lock                                   # lock everything now
+```
+
+- Vaults lock after 15 minutes without use, or 8 hours in any case. Change this
+  with `--idle` and `--ttl` on `kred auth`.
+- A `/` inside a name is written `%2F`.
+- `root` is a boundary. Nothing outside that folder can be read or written
+  through the vault. `root = ""` is the whole Keeper vault.
+- Errors are JSON on stderr, with an exit status for each kind.
+
+## Limitations
+
+- If persistent login is off in Keeper, `kred` asks for your password at each
+  new login. It doesn't change that setting.
+- While a vault is unlocked, any process running as you can use it.
+- There is no audit log, `kred run`, `kred env`, or delete yet.
+
+## Documentation
+
+- [spec/mvp-spec.md](spec/mvp-spec.md): requirements and milestones.
+- [spec/DECISIONS.md](spec/DECISIONS.md): decisions and reasons, including what
+  the prototype defers.
 - [spec/FINDINGS.md](spec/FINDINGS.md): what is known about Keeper Commander.
-- [spec/OPEN-FINDINGS.md](spec/OPEN-FINDINGS.md): review findings to settle, by milestone.
+- [spec/OPEN-FINDINGS.md](spec/OPEN-FINDINGS.md): review findings to settle, by
+  milestone.
+
+## Development
+
+Tasks are `just` recipes, and CI runs the same ones.
+
+```sh
+just            # list recipes
+just devready   # create .venvs and install git hooks
+just cqa        # lockfile, lint and format checks
+just test       # Rust, worker and end-to-end tests
+```
