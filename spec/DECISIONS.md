@@ -52,3 +52,24 @@
 |---|---|
 | A Keeper label that is a valid field name is used unchanged. Others are converted. | Otherwise `API_KEY` reads back as `api_key`, and payloads don't round-trip. |
 | Each path has one canonical URI, and a URI is read as written first. | The grammar and encoding rules disagreed, and a canonical URI could be AMBIGUOUS. |
+
+## Made by the owner for the prototype
+
+| Decision | Reason |
+|---|---|
+| The next check-in is a CLI that reads and writes `kred` records in Keeper. | It shows whether the project is worth more time. |
+| Follow the `sdigest` repo for tooling, layout, and conventions. | Consistency. This gives one crate, a `justfile`, `doc/`, and Rust 1.88. |
+
+## Made by Claude for the prototype
+
+| Decision | Reason |
+|---|---|
+| Defer manifests (`allow`, `run`, `env`), the audit log, the memory backend, `status`, `config check`, delete, and macOS. | The prototype doesn't need them. |
+| Commander gets no config file, only a keychain entry named `kred`. This replaces the config path in section 7.2. | With no file, Commander can't fall back to writing credentials in plain text (finding S8). |
+| `kred` never turns on Keeper's persistent login. If it is already on, `kred` registers its own device for it. | The setting appears to be account-wide. |
+| The daemon keeps no cache of its own. The worker syncs every 5 minutes, and before and after each write. | Commander already holds the vault in memory. |
+| `create` makes the vault's root folder if it is missing. Reading from a missing root is NOT_FOUND. | The first `create` then needs no setup in Keeper. |
+| New custom fields have Keeper's type `secret`. | Keeper's apps then mask them. |
+| Fields that refer to other records, such as `fileRef`, can be read but not written. | A write would also need a matching link in Keeper. |
+| Grants use a clock that counts time asleep. | Otherwise a grant outlives a night's sleep (finding S4). |
+| A missing host config is read as an empty one. | The UNMAPPED_VAULT error then shows what to add. |

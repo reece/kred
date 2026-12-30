@@ -1,0 +1,232 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "tests" / "fake"))
+
+import fake_keeper  # noqa: E402
+from kred_keeper_worker import session  # noqa: E402
+from kred_keeper_worker.__main__ import handle  # noqa: E402
+from kred_keeper_worker.vault import Vault  # noqa: E402
+
+
+@pytest.fixture
+def server(tmp_path):
+    return fake_keeper.install(tmp_path / "keeper.json")
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """Answers the login prompts, and counts them."""
+    asked = []
+
+    def answer(kind, value):
+        return lambda *args, **kwargs: asked.append(kind) or value
+
+    monkeypatch.setattr("keepercommander.auth.console_ui._is_interactive", lambda: True)
+    monkeypatch.setattr("builtins.input", answer("email", fake_keeper.EMAIL))
+    monkeypatch.setattr("getpass.getpass", answer("password", fake_keeper.PASSWORD))
+    return asked
+
+
+@pytest.fixture
+def vault(server, answers):
+    vault = Vault(session.login())
+    vault.sync()
+    return vault
+
+
+def text(type_, *value, **extra):
+    return {"type": type_, "value": list(value), **extra}
+
+
+def call(vault, op, **args):
+    return handle(vault, {"op": op, **args})
+
+
+def test_first_login_asks_and_stores_only_in_the_keychain(server, answers, tmp_path):
+    params = session.login()
+    assert params.session_token
+    assert answers == ["email", "password"]
+    stored = json.loads(server.load()["keychain"]["KeeperCommander/kred"])
+    assert {"device_token", "private_key", "clone_code", "user"} <= stored.keys()
+    assert "password" not in stored
+    assert [p.name for p in tmp_path.iterdir()] == ["keeper.json"]
+
+
+def test_login_without_persistent_login_asks_for_the_password_again(server, answers):
+    session.login()
+    session.login()
+    assert answers == ["email", "password", "password"]
+
+
+def test_login_resumes_without_a_password_if_persistent_login_is_on(server, answers):
+    server.change(persistent_login=True)
+    session.login()
+    session.login()
+    session.login()
+    assert answers == ["email", "password"]
+
+
+def test_login_never_changes_account_settings_or_logs_out(server, answers):
+    session.login()
+    calls = server.load()["calls"]
+    assert "setting/set_user_setting" not in calls
+    assert "vault/logout_v3" not in calls
+
+
+def test_login_fails_without_a_keychain(server, answers, monkeypatch):
+    monkeypatch.setattr(session.loader, "is_os_keychain_available", lambda: False)
+    with pytest.raises(session.WorkerError, match="no OS keychain"):
+        session.login()
+
+
+def test_login_fails_if_the_keychain_refuses(server, answers, monkeypatch, tmp_path):
+    def refuse(*args):
+        raise RuntimeError("locked")
+
+    monkeypatch.setattr("keyring.set_password", refuse)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(session.WorkerError, match="refused to store"):
+        session.login()
+    assert [p.name for p in tmp_path.iterdir()] == ["keeper.json"]
+
+
+def test_lists_names_without_values(server, vault):
+    work = server.add_folder("Work")
+    uid = server.add_record(
+        {
+            "type": "login",
+            "title": "db/prod",
+            "fields": [text("login", "me"), text("password", "hunter2")],
+            "custom": [text("text", "x", label="API_KEY")],
+        },
+        server.add_folder("a/b", work),
+    )
+    vault.sync()
+    reply = call(vault, "list", root=["Work"])
+    assert reply == {
+        "ok": [
+            {
+                "uid": uid,
+                "folder": ["a/b"],
+                "name": "db/prod",
+                "fields": [{"type": "login", "label": ""}, {"type": "password", "label": ""}],
+                "custom": [{"type": "text", "label": "API_KEY"}],
+            }
+        ]
+    }
+    assert "hunter2" not in json.dumps(reply)
+
+
+def test_lists_only_current_typed_records(server, vault):
+    server.add_record({"title": "old", "secret1": "x"}, version=2)
+    server.add_record({"type": "login", "title": "Commander Service Mode Config"})
+    vault.sync()
+    assert call(vault, "list", root=[]) == {"ok": []}
+
+
+def test_nothing_outside_the_root_is_reachable(server, vault):
+    server.add_folder("Work")
+    outside = server.add_record({"type": "login", "title": "private", "fields": [], "custom": []})
+    vault.sync()
+    assert call(vault, "list", root=["Work"]) == {"ok": []}
+    for reply in (
+        call(vault, "get", root=["Work"], uid=outside),
+        call(vault, "update", root=["Work"], uid=outside, revision=1, fields=[], custom=[]),
+        call(vault, "list", root=["Missing"]),
+    ):
+        assert reply["error"]["code"] == "NOT_FOUND"
+    assert "vault/records_update" not in server.load()["calls"]
+
+
+def test_creates_a_record_and_its_folders(server, vault):
+    record = {"fields": [text("login", "me")], "custom": [text("secret", "v", label="app_cred")]}
+    where = {"root": ["Work"], "folder": ["a/b", ".."], "record": record}
+    reply = call(vault, "create", name="Acme API", **where)
+    data = server.record_data(reply["ok"])
+    assert data["type"] == "login"
+    assert data["title"] == "Acme API"
+    assert data["fields"] == [{"type": "login", "value": ["me"]}]
+    assert data["custom"] == [{"type": "secret", "value": ["v"], "label": "app_cred"}]
+    [listed] = call(vault, "list", root=["Work"])["ok"]
+    assert (listed["folder"], listed["name"]) == (["a/b", ".."], "Acme API")
+
+    # Existing folders are reused, and a duplicate is refused.
+    folders = len(server.load()["folders"])
+    assert "ok" in call(vault, "create", name="Other", **where)
+    assert call(vault, "create", name="Acme API", **where)["error"]["code"] == "CONFLICT"
+    assert len(server.load()["folders"]) == folders
+
+
+def test_creates_inside_a_shared_folder(server, vault):
+    server.add_shared_folder("Team")
+    record = {"fields": [text("login", "me")], "custom": []}
+    reply = call(vault, "create", root=["Team"], folder=["sub"], name="r", record=record)
+    assert "ok" in reply
+    [listed] = call(vault, "list", root=["Team"])["ok"]
+    assert (listed["folder"], listed["name"]) == (["sub"], "r")
+
+
+def test_update_keeps_everything_else(server, vault):
+    original = {
+        "type": "login",
+        "title": "r",
+        "notes": "keep me",
+        "future": {"a": 1},
+        "fields": [
+            text("password", "old", required=True, privacyScreen=True),
+            text("passkey", {"userId": "u"}),
+        ],
+        "custom": [],
+    }
+    uid = server.add_record(original)
+    vault.sync()
+    got = call(vault, "get", root=[], uid=uid, fresh=True)["ok"]
+    got["fields"][0]["value"] = ["new"]
+    assert call(vault, "update", root=[], uid=uid, **got) == {"ok": None}
+    original["fields"][0]["value"] = ["new"]
+    assert server.record_data(uid) == original
+    assert call(vault, "get", root=[], uid=uid)["ok"]["fields"][0]["value"] == ["new"]
+
+
+def test_an_edit_made_elsewhere_is_a_conflict(server, vault):
+    uid = server.add_record({"type": "login", "title": "r", "fields": [], "custom": []})
+    got = call(vault, "get", root=[], uid=uid, fresh=True)["ok"]
+    theirs = {"type": "login", "title": "r", "fields": [text("login", "them")], "custom": []}
+    server.edit_record(uid, theirs)
+    # Not synced yet, so it is the server that refuses.
+    assert call(vault, "update", root=[], uid=uid, **got)["error"]["code"] == "CONFLICT"
+    assert "vault/records_update" in server.load()["calls"]
+    # Synced, so the worker refuses.
+    vault.sync()
+    assert call(vault, "update", root=[], uid=uid, **got)["error"]["code"] == "CONFLICT"
+    assert server.record_data(uid) == theirs
+
+
+def test_an_expired_session_resumes_without_prompting(server, answers):
+    server.change(persistent_login=True)
+    vault = Vault(session.login())
+    server.expire_sessions()
+    assert call(vault, "list", root=[]) == {"ok": []}
+    server.expire_sessions()
+    record = {"fields": [], "custom": []}
+    assert "ok" in call(vault, "create", root=["new"], folder=[], name="r", record=record)
+    assert answers == ["email", "password"]
+
+
+def test_an_expired_session_that_needs_a_password_is_auth_required(server, vault, answers):
+    server.expire_sessions()
+    assert call(vault, "get", root=[], uid="x", fresh=True)["error"]["code"] == "AUTH_REQUIRED"
+    assert answers == ["email", "password"]
+
+
+def test_errors_never_carry_commander_text(server, vault, monkeypatch):
+    def fail(*args):
+        raise RuntimeError("hunter2")
+
+    monkeypatch.setattr("keepercommander.sync_down.sync_down", fail)
+    reply = call(vault, "get", root=[], uid="x", fresh=True)
+    assert reply["error"] == {"code": "BACKEND", "message": "Keeper request failed (RuntimeError)"}

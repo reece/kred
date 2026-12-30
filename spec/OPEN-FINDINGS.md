@@ -9,14 +9,13 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 ## M0: add to the spike
 
 - **T5, blocker for M4.** Passwordless login is never set up. A new config path is a new Keeper device. It needs persistent login turned on, which looks account-wide, and a data key registered. Test a first login from an empty config, a resume after the process exits, two logins in a row, and a resume after sleep.
-- **S8.** Test Commander with an empty `config_filename` and `config_storage` preset to the keychain, so it has no file to fall back to.
 - **T13.** Test whether Keeper's own trash can replace `_trash/`. Commander has `trash list` and `trash restore`.
 - **T12.** Record what the server returns for an out-of-date revision.
 
 ## M2: daemon
 
 - **T4, blocker.** The spec doesn't say what a manifest grant is tied to. Tie it to the manifest path, hash, and set of URIs. A new grant for a path replaces the old one, and `allow` or `deny` drops it. When grants overlap, use the narrowest, and reset only its idle timer.
-- **S4.** Rust's `Instant` doesn't count time asleep, so a 15-minute grant can survive a night. Use a clock that counts sleep (`CLOCK_BOOTTIME` on Linux), and check expiry on every request. Erase cached values that no remaining grant covers.
+- **S4.** Commander's cache keeps a vault's values for as long as the worker runs, even if that vault's own grant has expired. Decide whether that is acceptable. (Expiry itself now counts time asleep.)
 - **S5.** The socket path depends on `XDG_RUNTIME_DIR`, so two daemons can run and `kred lock` stops only one. Keep the single-instance lock at one fixed path that records the process ID and socket.
 - **T6.** `kred lock` is itself versioned, so it can't fix a version mismatch. Freeze the message format of `lock` and `status`.
 - **T7.** A new daemon has no grants, so by the spec it exits at once. Exit after 10 seconds with no grants and no connections. Re-read the config at each grant, and drop grants for vaults that changed.
@@ -50,7 +49,6 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 - **S2, blocker.** Overlapping roots defeat the boundary between environments. In the section 3.1 example, unlocking `personal` also unlocks `MyCo/prd`.
   - **Question:** should a nested vault be reachable only through the inner vault? Recommended.
 - **S3.** One Keeper record can be linked into several folders, and folder names needn't be unique. Require `root` to match exactly one folder. Refuse writes to a record that is also linked outside the vault.
-- **S8.** The check for plain-text credentials misses later logins, and deleting the file doesn't revoke them. Prevent the file if the M0 test succeeds. Check again after each resume.
 - **S11.** `uv sync` installs the worker as editable, so it runs from the git checkout. Use `--no-editable --no-dev` outside any checkout, and pin the build tool.
 - **S13.** Repeat the canary test with the Python worker, in M4, M5, and M7. Audit `allow` and `deny`.
 - **T9.** A blocked worker can outlive `kred lock` by minutes. Add a watchdog thread, fail on throttling, and set deadlines.
