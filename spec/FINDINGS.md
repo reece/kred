@@ -39,6 +39,12 @@ Checked by running Commander 18.2.2's own code against a stand-in for Keeper's s
 | Unknown attributes | Commander's `TypedRecord` drops field attributes it doesn't know, such as `privacyScreen`. `kred` updates the raw JSON instead. |
 | Folder names | `mkdir` parses its argument as a path. `kred` sends `folder_add` itself, so `/` and `..` work as names. |
 
+## From the first live login
+
+On 2026-12-30 the owner ran the README's steps with a real Keeper account: `kred auth`, then `create` and `get` in the `cred-test` folder. All of them worked, and the owner confirmed that the record is in Keeper.
+
+This doesn't settle G2 (whether this login disturbs the `keeper` command's), and it isn't recorded whether 2FA or device approval came up. `update`, resuming a login, and an expired session haven't been reported on.
+
 ## Needs a live login
 
 The questions in `mvp-spec.md` section 13, plus:

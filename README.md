@@ -4,8 +4,8 @@ A command line and daemon that resolve `kred://` URIs to credentials in Keeper
 and, later, other vaults.
 
 **Status: prototype.** It reads and writes records in a personal Keeper vault.
-It has been tested only against a stand-in for Keeper's server, not yet with a
-real login. Linux only.
+Login, `create` and `get` have worked with a real Keeper account. The rest is
+tested only against a stand-in for Keeper's server. Linux only.
 
 ## Try it
 
