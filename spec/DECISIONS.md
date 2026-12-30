@@ -39,3 +39,16 @@
 | `cred+backend://` URIs, or a default backend | Replaced by vault mapping. |
 | Default mask or variable mapping hidden from the user | Implied behavior. |
 | Banning `/` in vault names | Suggested in review. The owner kept it. |
+
+## Made by the owner after the spec review
+
+| Decision | Reason |
+|---|---|
+| Support only Keeper's current typed records. | Only new or upgraded records matter. |
+
+## Made by Claude after the spec review, for the owner to confirm in the pull request
+
+| Decision | Reason |
+|---|---|
+| A Keeper label that is a valid field name is used unchanged. Others are converted. | Otherwise `API_KEY` reads back as `api_key`, and payloads don't round-trip. |
+| Each path has one canonical URI, and a URI is read as written first. | The grammar and encoding rules disagreed, and a canonical URI could be AMBIGUOUS. |
