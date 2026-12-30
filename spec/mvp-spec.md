@@ -256,7 +256,7 @@ Schema (`schemas/record.schema.json`):
 ```
 
 Rules:
-- Empty fields are omitted from output. `null` is rejected on input.
+- Empty fields are omitted from output, including from `kred ls`. `null` is rejected on input.
 - `update` changes only the fields given. `--unset FIELD` removes one. Data that `kred` doesn't map is preserved.
 - `create` and `update` reject the value `********`, so masked output can't overwrite a credential.
 - Values are never accepted on argv, which leaks into shell history and the process list.

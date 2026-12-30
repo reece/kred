@@ -100,7 +100,7 @@ def test_lists_names_without_values(server, vault):
         {
             "type": "login",
             "title": "db/prod",
-            "fields": [text("login", "me"), text("password", "hunter2")],
+            "fields": [text("login"), text("password", "hunter2")],
             "custom": [text("text", "x", label="API_KEY")],
         },
         server.add_folder("a/b", work),
@@ -113,8 +113,11 @@ def test_lists_names_without_values(server, vault):
                 "uid": uid,
                 "folder": ["a/b"],
                 "name": "db/prod",
-                "fields": [{"type": "login", "label": ""}, {"type": "password", "label": ""}],
-                "custom": [{"type": "text", "label": "API_KEY"}],
+                "fields": [
+                    {"type": "login", "label": "", "value": []},
+                    {"type": "password", "label": "", "value": [None]},
+                ],
+                "custom": [{"type": "text", "label": "API_KEY", "value": [None]}],
             }
         ]
     }

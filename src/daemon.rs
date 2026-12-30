@@ -759,7 +759,7 @@ fn list(uri: &Uri, records: &[Summary], reading: Reading) -> Result<Vec<Listed>>
     let listed = found.into_iter().map(|record| Listed {
         uri: uri_of(uri.vault(), record),
         path: path_of(record),
-        fields: record.record.names(),
+        fields: record.record.used_names(),
     });
     Ok(listed.collect())
 }

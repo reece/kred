@@ -31,6 +31,22 @@ def test_write_and_read_back(host):
     assert json.loads(host.ok("get", "kred://test/Work/Acme API")) == payload
 
 
+def test_ls_shows_only_fields_that_have_a_value(host):
+    host.auth()
+    # Keeper's login type has login, password and url, which stay empty here.
+    host.ok("create", "kred://test/r", "--from-json", "-", stdin='{"foo":"1","password":"p"}')
+    assert host.ok("ls", "kred://test/r") == "r\n  password\n  foo\n"
+    host.ok(
+        "update", "kred://test/r", "--unset", "password", "--from-json", "-", stdin='{"url":"u"}'
+    )
+    assert host.ok("ls", "--uri", "kred://test/r").splitlines() == [
+        "kred://test/r",
+        "kred://test/r#url",
+        "kred://test/r#foo",
+    ]
+    assert host.ok("get", "kred://test/r") == '{"url":"u","foo":"1"}\n'
+
+
 def test_prompt_never_shows_values(host):
     host.auth()
     lines = f"app_id=123\nbad line hunter2\nAPI_KEY={SECRET}\n\n"

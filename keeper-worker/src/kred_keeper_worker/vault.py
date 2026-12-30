@@ -231,7 +231,15 @@ class Vault:
 
 
 def _names_only(entries: list[dict] | None) -> list[dict]:
-    return [{"type": _text(e.get("type")), "label": _text(e.get("label"))} for e in entries or []]
+    """Puts a null in place of each value, so that empty fields can be told apart."""
+    return [
+        {
+            "type": _text(e.get("type")),
+            "label": _text(e.get("label")),
+            "value": [None] if e.get("value") not in (None, []) else [],
+        }
+        for e in entries or []
+    ]
 
 
 def _text(value: object) -> str:

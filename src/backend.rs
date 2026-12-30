@@ -147,6 +147,7 @@ mod tests {
             (&record.folder[..], &record.name[..]),
             (&["f".to_string()][..], "r")
         );
+        assert_eq!(record.record.used_names(), ["k"]);
         assert!(record.record.read("k").is_err(), "a list has no values");
         assert_eq!(
             memory.get(&b, &record.uid).unwrap_err().code,
