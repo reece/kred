@@ -51,6 +51,4 @@
 | Decision | Reason |
 |---|---|
 | A Keeper label that is a valid field name is used unchanged. Others are converted. | Otherwise `API_KEY` reads back as `api_key`, and payloads don't round-trip. |
-| Record notes map to `notes`. | Without a mapping, their contents are silently missing. |
 | Each path has one canonical URI, and a URI is read as written first. | The grammar and encoding rules disagreed, and a canonical URI could be AMBIGUOUS. |
-| Names are compared exactly, with no Unicode normalization. | Least behavior. |

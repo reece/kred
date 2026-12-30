@@ -161,21 +161,18 @@ field    = field name (section 4), never percent-encoded
 Encoding:
 - The canonical form percent-encodes every UTF-8 byte of a name except `A-Z a-z 0-9 - . _ ~`, with uppercase hex digits. A `~` at the start of a name is also encoded, as `%7E`. Nothing else is encoded, so each record path has exactly one canonical spelling.
 - Parsing order: cut at the first `#`, split the rest on `/`, then percent-decode each part. Empty parts, a trailing `/`, a bad `%` sequence, and invalid UTF-8 are errors.
-- `.` and `..` are ordinary names. Don't parse with a general URL library, because it may rewrite them.
-- Names are compared exactly, without case folding or Unicode normalization.
 - Names are stored and displayed decoded. `cred ls --uri` prints canonical, percent-encoded URIs.
 
 Names:
-- The first part is the vault. The last name in the path is the record, and any names before it are folders. For `cred ls` only, a URI may also be a vault alone or end in a folder. If a folder and a record share the name, `ls` lists both.
+- The first part is the vault. Middle names are folders. The last is the record name.
 - Any name may contain `/`. The vault `MyCo/prd` is written `MyCo%2Fprd`. Users who prefer not to encode can name it `myco-prd`.
 - Record names must be unique within a folder. `create` rejects duplicates. If duplicates already exist, reads fail with AMBIGUOUS and list the `~uid` candidates.
 
 Typed input:
 - On the command line, names after the vault may be typed unencoded, except for `#`, `%`, and a `~` at the start.
 - The path is first read as written, with every `/` as a separator. If that names a record, it is used. Only if it doesn't, `cred` tries reading some `/` characters as part of a name. One match is used. More than one fails with AMBIGUOUS and lists the canonical candidates.
-- Commands that write never try the second reading.
 - The vault name itself must be encoded. If `cred://MyCo/prd/...` fails with UNMAPPED_VAULT and a configured vault name matches the start of the path, the error suggests `cred://MyCo%2Fprd/...`.
-- Manifests accept canonical URIs only, and an error shows the canonical spelling. A manifest URI is only read as written, so its meaning can't change when a folder is added.
+- Manifests accept canonical URIs only, and read them only as written, so their meaning can't change when a folder is added.
 
 ### 3.1 Host configuration
 
@@ -272,30 +269,18 @@ Rules:
 
 ### 4.1 Mapping from Keeper records
 
-Only Keeper's current typed records (version 3) are supported. Others are not listed.
+Only Keeper's current typed records are supported. Others are not listed.
 
-| Keeper source | Base name |
-|---|---|
-| `fields[]` and `custom[]` | The label if present, otherwise the type (`login`, `password`, `url`, ...) |
-| Record notes | `notes` |
+The field name comes from the label of each entry in `fields[]` and `custom[]`, or from its type (`login`, `password`, `url`, ...) if there is no label:
+- A label that is already a valid field name (section 4) is used unchanged, including its case.
+- Any other label is lowercased, each run of characters outside `a-z0-9` becomes `_`, and leading and trailing `_` are removed. If the result starts with a digit, `_` is added in front. If the result is empty, the type is used.
+- A `custom[]` name that collides with a built-in name becomes `custom.<name>`. Two fields that still share a name fail with CONFLICT when either is read or written.
 
-The field name comes from the base name, in this order:
-1. A base name that is already a valid field name (section 4) is used unchanged, including its case.
-2. Otherwise it is lowercased, each run of characters outside `a-z0-9` becomes `_`, and leading and trailing `_` are removed. If the result starts with a digit, `_` is added in front. If the result is empty, the type is used.
-3. A `custom[]` name that equals `notes` or the name of any built-in field of the record, even an empty one, becomes `custom.<name>`.
-4. If fields still share a name, reading or writing that name fails with CONFLICT. Reading the whole record omits them and names them in a warning on stderr.
-
-Values:
-- Keeper values are arrays. No elements, or only empty strings, means the field is empty. One string becomes a string. Several strings become an array.
+Other rules:
+- Keeper values are arrays. No elements means the field is empty. One string becomes a string. Several strings become an array.
 - Values that aren't strings (for example `passkey` or `host` objects) are listed by name but can't be read or written. Reading one fails with UNSUPPORTED. Reading the whole record omits them and names them in a warning on stderr.
-
-Creating:
-- `cred create` makes records of type `login`. `notes` goes in the record notes, and must be a single string. Fields that the type defines go in `fields[]`. All others go in `custom[]`, with the input name stored unchanged as the label.
-- An input name that starts with `custom.` is rejected.
-- Any other valid, non-empty payload reads back exactly as it was given.
-
-Folders:
 - Build folders from UIDs and parent UIDs, never by splitting path strings.
+- `cred create` makes records of type `login`. Fields that type doesn't define go in `custom[]`, with the input name stored unchanged as the label. Input names that start with `custom.` are rejected.
 
 ### 4.2 Errors
 
@@ -506,7 +491,7 @@ Each milestone ends with passing tests and a commit.
 
 - **M0 Spike (G1, G2).** Test Commander as section 2 describes. Use only a dedicated test folder, and clean it up. Record in `spec/FINDINGS.md`: APIs used, load and sync times, answers to section 13, and whether a session ends when its process exits without `logout`.
 - **M1 Core.** URI, host config, manifest, record model, Keeper field mapping.
-  - Accept: URI round-trip property tests; invalid input rejected with a position; one canonical spelling per path; a create-then-get property test over valid payloads; mapping tests from synthetic fixtures for notes, missing labels, labels that aren't valid names, duplicate names, non-string values, and multiple values.
+  - Accept: URI round-trip property tests; invalid input rejected with a position; one canonical spelling per path; a create-then-get property test over valid payloads; mapping tests from synthetic fixtures for missing labels, labels that aren't valid names, duplicate names, non-string values, and multiple values.
 - **M2 Daemon with the memory backend.** Socket, protocol, grants, cache, audit log (section 11.2).
   - Accept: tests for idle and TTL expiry, a foreign UID in each direction, a pre-existing bad socket directory, a stale socket, two simultaneous starts, a version mismatch, and access outside a grant. The canary test passes.
 - **M3 CLI on the memory backend.** The commands marked M3. Tests add records through the protocol.
