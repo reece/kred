@@ -19,7 +19,7 @@ const CUSTOM_TYPE: &str = "secret";
 
 /// The parts of a Keeper record that hold fields. Entries stay as raw JSON so
 /// that an update keeps whatever `kred` doesn't understand.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct KeeperRecord {
     pub fields: Vec<Map<String, Json>>,
     pub custom: Vec<Map<String, Json>>,
@@ -117,6 +117,21 @@ impl KeeperRecord {
             Content::Empty => Err(no_field(name)),
             Content::Text(value) => Ok(value),
             Content::Unreadable => Err(unsupported(name)),
+        }
+    }
+
+    /// The same entries, with only their types and labels.
+    pub fn without_values(&self) -> Self {
+        let strip = |entries: &[Map<String, Json>]| {
+            let stripped = entries.iter().map(|e| {
+                let label = Some(text(e, "label")).filter(|l| !l.is_empty());
+                entry(text(e, "type"), label, Json::Array(vec![]))
+            });
+            stripped.collect()
+        };
+        KeeperRecord {
+            fields: strip(&self.fields),
+            custom: strip(&self.custom),
         }
     }
 

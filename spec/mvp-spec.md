@@ -450,19 +450,18 @@ Use over SSH, where no keyring is available.
 ## 8. Backend trait
 
 ```rust
-pub trait Backend: Send + Sync {
-    fn caps(&self) -> Caps;   // write, move, folders
-    fn list(&self, vault: &VaultId) -> Result<Vec<RecordSummary>, BackendError>;
-    fn get(&self, r: &RecordRef) -> Result<Record, BackendError>;
-    fn create(&self, r: NewRecord) -> Result<Record, BackendError>;     // creates missing folders
-    fn update(&self, r: &RecordRef, p: Patch) -> Result<Record, BackendError>;
-    fn move_to(&self, r: &RecordRef, folder: &[String]) -> Result<(), BackendError>;  // creates missing folders
-    fn purge(&self, r: &RecordRef) -> Result<(), BackendError>;         // permanent
+pub trait Backend {
+    fn sync(&self) -> Result<()>;                       // fetches changes made elsewhere
+    fn list(&self, root: &[String]) -> Result<Vec<Summary>>;
+    fn get(&self, root: &[String], uid: &str) -> Result<KeeperRecord>;
+    fn create(&self, root: &[String], folder: &[String], name: &str, record: KeeperRecord) -> Result<()>;  // creates missing folders
+    fn update(&self, root: &[String], uid: &str, fields: &Fields, unset: &[String]) -> Result<()>;
 }
 ```
 
-- `RecordRef` includes the vault. An operation a backend doesn't support returns UNSUPPORTED.
-- The memory backend lives in the daemon. Its contents last until the daemon exits.
+- `root` is the vault's root folder. A backend refuses anything outside it. M6 adds moving and purging.
+- Every backend stores a record in Keeper's form, so the field mapping (section 4.1) applies to all of them.
+- The memory backend lives in the daemon. Its contents last until the daemon exits, which is 10 seconds after the last grant ends.
 - `kred delete` moves the record to `_trash/<original folder path>/` inside the vault's root, and adds the UID to the name if it is already taken. `get`, `run`, and `env` refuse records in `_trash/`.
 - `kred purge` requires typed confirmation on a TTY. Its output says that Keeper may keep the record and its history, and that a leaked credential must be rotated at its issuer.
 
