@@ -1,7 +1,7 @@
 //! The background process that holds grants and the Keeper worker (section 7),
 //! and the client side of its socket.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, IoSlice, IoSliceMut};
 use std::mem::MaybeUninit;
@@ -23,7 +23,9 @@ use rustix::net::{
 
 use crate::config::Config;
 use crate::keeper::KeeperRecord;
-use crate::protocol::{Listed, Op, Reply, Request, Response, VERSION, receive, send};
+use crate::protocol::{
+    Contents, Listed, Op, Reply, Request, Response, Scope, VERSION, receive, send,
+};
 use crate::uri::Target;
 use crate::worker::{Summary, Worker};
 use crate::{Code, Error, Result, Uri};
@@ -168,8 +170,13 @@ fn check_peer(stream: &UnixStream) -> io::Result<()> {
 
 // Server
 
+/// Permission to use part of some vaults for a limited time.
 struct Grant {
-    root: Vec<String>,
+    /// The root folder of each vault.
+    roots: BTreeMap<String, Vec<String>>,
+    /// The canonical URIs of the only records it covers, to read. `None`
+    /// covers whole vaults, to read and write.
+    records: Option<HashSet<String>>,
     idle: Duration,
     used_at: Duration,
     expires_at: Duration,
@@ -179,6 +186,36 @@ impl Grant {
     fn is_current(&self, now: Duration) -> bool {
         now < self.expires_at && now < self.used_at + self.idle
     }
+
+    fn covers(&self, uri: &Uri, access: Access) -> bool {
+        match &self.records {
+            None => self.roots.contains_key(uri.vault()),
+            Some(records) => access == Access::Read && records.contains(&uri.record().to_string()),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Read,
+    Write,
+}
+
+/// What a grant is kept under. A new grant replaces the old one.
+#[derive(PartialEq, Eq, Hash)]
+enum Key {
+    Vault(String),
+    /// The manifest's real path.
+    Manifest(String),
+}
+
+/// How a URI's path may be read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    /// Only as written.
+    Exact,
+    /// As written, or else with some `/` as part of a name.
+    Typed,
 }
 
 /// A clock that also counts time asleep, unlike `Instant`.
@@ -189,7 +226,7 @@ fn now() -> Duration {
 
 #[derive(Default)]
 struct State {
-    grants: HashMap<String, Grant>,
+    grants: HashMap<Key, Grant>,
     worker: Option<Worker>,
 }
 
@@ -323,51 +360,92 @@ impl State {
     fn perform(&mut self, op: Op) -> Response {
         match op {
             Op::Grant {
-                vault,
+                scope,
                 idle_secs,
                 ttl_secs,
             } => {
-                let root = Config::load()?.root(&vault)?;
-                if !self.worker.as_ref().is_some_and(Worker::is_alive) {
-                    self.worker = None;
-                    self.grants.clear();
-                    return Ok(Reply::NeedWorker);
+                let config = Config::load()?;
+                let mut roots = BTreeMap::new();
+                let (key, records) = match scope {
+                    Scope::Vault(vault) => {
+                        roots.insert(vault.clone(), config.root(&vault)?);
+                        (Key::Vault(vault), None)
+                    }
+                    Scope::Manifest { path, records } => {
+                        for uri in &records {
+                            let vault = parse(uri)?.vault().to_string();
+                            let root = config.root(&vault)?;
+                            roots.insert(vault, root);
+                        }
+                        (Key::Manifest(path), Some(records.into_iter().collect()))
+                    }
+                };
+                match &self.worker {
+                    // So that `kred auth` always gives the current values.
+                    Some(worker) if worker.is_alive() => worker.sync()?,
+                    _ => {
+                        self.worker = None;
+                        self.grants.clear();
+                        return Ok(Reply::NeedWorker);
+                    }
                 }
                 let now = now();
                 let grant = Grant {
-                    root,
+                    roots,
+                    records,
                     idle: Duration::from_secs(idle_secs),
                     used_at: now,
                     expires_at: now + Duration::from_secs(ttl_secs),
                 };
-                self.grants.insert(vault, grant);
+                self.grants.insert(key, grant);
+                Ok(Reply::Done)
+            }
+            Op::Revoke { manifest } => {
+                self.grants.remove(&Key::Manifest(manifest));
                 Ok(Reply::Done)
             }
             Op::List { uri } => {
                 let uri = parse(&uri)?;
-                let (worker, root) = self.authorize(uri.vault())?;
+                let (worker, root, reading) = self.authorize(&uri, Access::Read)?;
                 let records = worker.list(root)?;
-                list(&uri, &records).map(Reply::Records)
+                list(&uri, &records, reading).map(Reply::Records)
             }
             Op::Get { uri } => {
                 let uri = parse(&uri)?;
-                let (worker, root) = self.authorize(uri.vault())?;
+                let (worker, root, reading) = self.authorize(&uri, Access::Read)?;
                 let records = worker.list(root)?;
-                let record = worker.get(root, &resolve(&uri, &records)?.uid)?;
-                let (fields, omitted) = match uri.field() {
-                    None => record.read_all()?,
-                    Some(name) => {
-                        let mut fields = crate::record::Fields::default();
-                        fields.insert(name.to_string(), record.read(name)?);
-                        (fields, Vec::new())
-                    }
-                };
-                Ok(Reply::Record { fields, omitted })
+                let record = worker.get(root, &resolve(&uri, &records, reading)?.uid)?;
+                read(&uri, &record).map(Reply::Record)
+            }
+            Op::Resolve { uris } => {
+                let mut listed: HashMap<String, Vec<Summary>> = HashMap::new();
+                // Each record is fetched once, so its fields are from one revision.
+                let mut fetched: HashMap<String, KeeperRecord> = HashMap::new();
+                let mut answers = Vec::new();
+                for uri in &uris {
+                    let uri = parse(uri)?;
+                    let (worker, root, _) = self.authorize(&uri, Access::Read)?;
+                    let mut answer = || {
+                        if !listed.contains_key(uri.vault()) {
+                            listed.insert(uri.vault().to_string(), worker.list(root)?);
+                        }
+                        let uid = &resolve(&uri, &listed[uri.vault()], Reading::Exact)?.uid;
+                        if !fetched.contains_key(uid) {
+                            fetched.insert(uid.clone(), worker.get(root, uid)?);
+                        }
+                        read(&uri, &fetched[uid])
+                    };
+                    answers.push(answer().map_err(|e| Error {
+                        message: format!("{uri}: {}", e.message),
+                        ..e
+                    })?);
+                }
+                Ok(Reply::Resolved(answers))
             }
             Op::Create { uri, fields } => {
                 fields.check_input()?;
                 let uri = parse(&uri)?;
-                let (worker, root) = self.authorize(uri.vault())?;
+                let (worker, root, _) = self.authorize(&uri, Access::Write)?;
                 let Some(Target::Path(names)) = uri.target() else {
                     return Err(Error::usage("name the record to create"));
                 };
@@ -378,9 +456,9 @@ impl State {
             Op::Update { uri, fields, unset } => {
                 fields.check_input()?;
                 let uri = parse(&uri)?;
-                let (worker, root) = self.authorize(uri.vault())?;
+                let (worker, root, reading) = self.authorize(&uri, Access::Write)?;
                 let records = worker.list(root)?;
-                let uid = &resolve(&uri, &records)?.uid;
+                let uid = &resolve(&uri, &records, reading)?.uid;
                 worker.update(root, uid, |record| record.update(&fields, &unset))?;
                 Ok(Reply::Done)
             }
@@ -388,15 +466,24 @@ impl State {
         }
     }
 
-    /// The worker and the vault's root, if a current grant covers the vault.
-    fn authorize(&mut self, vault: &str) -> Result<(&Worker, &[String])> {
+    /// The worker and the vault's root, if a current grant covers the URI. Of
+    /// several grants, only the narrowest is used, and so kept from going idle.
+    fn authorize(&mut self, uri: &Uri, access: Access) -> Result<(&Worker, &[String], Reading)> {
         let now = now();
-        match (&self.worker, self.grants.get_mut(vault)) {
-            (Some(worker), Some(grant)) if grant.is_current(now) => {
+        let covering = self.grants.values_mut();
+        let covering = covering.filter(|g| g.is_current(now) && g.covers(uri, access));
+        let narrowest =
+            covering.min_by_key(|g| g.records.as_ref().map_or(usize::MAX, HashSet::len));
+        match (&self.worker, narrowest) {
+            (Some(worker), Some(grant)) => {
                 grant.used_at = now;
-                Ok((worker, &grant.root))
+                let reading = match grant.records {
+                    Some(_) => Reading::Exact,
+                    None => Reading::Typed,
+                };
+                Ok((worker, &grant.roots[uri.vault()], reading))
             }
-            _ => Err(locked(vault)),
+            _ => Err(locked(uri.vault())),
         }
     }
 }
@@ -409,6 +496,18 @@ pub fn locked(vault: &str) -> Error {
 
 fn parse(uri: &str) -> Result<Uri> {
     Ok(Uri::parse_canonical(uri)?)
+}
+
+fn read(uri: &Uri, record: &KeeperRecord) -> Result<Contents> {
+    let (fields, omitted) = match uri.field() {
+        None => record.read_all()?,
+        Some(name) => {
+            let mut fields = crate::record::Fields::default();
+            fields.insert(name.to_string(), record.read(name)?);
+            (fields, Vec::new())
+        }
+    };
+    Ok(Contents { fields, omitted })
 }
 
 fn path_of(record: &Summary) -> Vec<String> {
@@ -428,8 +527,9 @@ fn uid_uri(vault: &str, record: &Summary) -> String {
 }
 
 /// Finds the one record that a URI names. The path is read as written first.
-/// Only if that names nothing are some of its `/` read as part of a name.
-fn resolve<'a>(uri: &Uri, records: &'a [Summary]) -> Result<&'a Summary> {
+/// Only if that names nothing, and `reading` allows it, are some of its `/`
+/// read as part of a name.
+fn resolve<'a>(uri: &Uri, records: &'a [Summary], reading: Reading) -> Result<&'a Summary> {
     let names = match uri.target() {
         None => return Err(Error::usage("the URI names a vault, not a record")),
         Some(Target::Uid(uid)) => {
@@ -447,7 +547,7 @@ fn resolve<'a>(uri: &Uri, records: &'a [Summary]) -> Result<&'a Summary> {
         e.candidates = exact.iter().map(|r| uid_uri(uri.vault(), r)).collect();
         return Err(e);
     }
-    let matches = if exact.is_empty() {
+    let matches = if exact.is_empty() && reading == Reading::Typed {
         let regrouped = records.iter().filter(|r| joins_to(names, &path_of(r)));
         regrouped.collect()
     } else {
@@ -484,17 +584,17 @@ fn joins_to(typed: &[String], path: &[String]) -> bool {
 }
 
 /// The records at or below a URI.
-fn list(uri: &Uri, records: &[Summary]) -> Result<Vec<Listed>> {
+fn list(uri: &Uri, records: &[Summary], reading: Reading) -> Result<Vec<Listed>> {
     let below: Vec<&Summary> = match uri.target() {
         None => records.iter().collect(),
-        Some(Target::Path(names)) => {
+        Some(Target::Path(names)) if reading == Reading::Typed => {
             let below = records.iter().filter(|r| r.folder.starts_with(names));
             below.collect()
         }
-        Some(Target::Uid(_)) => Vec::new(),
+        Some(_) => Vec::new(),
     };
     let found = if below.is_empty() && uri.target().is_some() {
-        vec![resolve(uri, records)?]
+        vec![resolve(uri, records, reading)?]
     } else {
         below
     };
@@ -521,7 +621,8 @@ mod tests {
     }
 
     fn resolved(uri: &str, records: &[Summary]) -> Result<String> {
-        resolve(&Uri::parse_typed(uri).unwrap(), records).map(|r| r.uid.clone())
+        let uri = Uri::parse_typed(uri).unwrap();
+        resolve(&uri, records, Reading::Typed).map(|r| r.uid.clone())
     }
 
     #[test]
@@ -564,7 +665,8 @@ mod tests {
     fn grants_expire_when_idle_and_at_their_limit() {
         let secs = Duration::from_secs;
         let grant = Grant {
-            root: vec![],
+            roots: BTreeMap::new(),
+            records: None,
             idle: secs(10),
             used_at: secs(100),
             expires_at: secs(105),

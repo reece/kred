@@ -64,7 +64,7 @@
 
 | Decision | Reason |
 |---|---|
-| Defer manifests (`allow`, `run`, `env`), the audit log, the memory backend, `status`, `config check`, delete, and macOS. | The prototype doesn't need them. |
+| Defer manifests (`allow`, `run`, `env`; since added), the audit log, the memory backend, `status`, `config check`, delete, and macOS. | The prototype doesn't need them. |
 | Commander gets no config file, only a keychain entry named `kred`. This replaces the config path in section 7.2. | With no file, Commander can't fall back to writing credentials in plain text (finding S8). |
 | `kred` never turns on Keeper's persistent login. If it is already on, `kred` registers its own device for it. | The setting appears to be account-wide. |
 | The daemon keeps no cache of its own. The worker syncs every 5 minutes, and before and after each write. | Commander already holds the vault in memory. |
@@ -73,3 +73,15 @@
 | Fields that refer to other records, such as `fileRef`, can be read but not written. | A write would also need a matching link in Keeper. |
 | Grants use a clock that counts time asleep. | Otherwise a grant outlives a night's sleep (finding S4). |
 | A missing host config is read as an empty one. | The UNMAPPED_VAULT error then shows what to add. |
+
+## Made by Claude for `run` and `env`
+
+| Decision | Reason |
+|---|---|
+| The direnv code goes in `.envrc`, and ends with `exit 1` on failure. | direnv doesn't check sourced files (finding S1), and `return 1` hides the failure (E7). Tested with direnv 2.32.1. |
+| Manifest grants keep the 15-minute idle limit. Use `--idle 8h` with direnv, and `direnv reload` after unlocking. | No longer access by default (E1). |
+| `kred auth` also fetches changes from Keeper. There is no `kred sync`. | One command fewer (E2). |
+| `[expand]` keeps its format, and `allow` shows it as "every field". | Listing fields would change the file format (S6). |
+| A field in `[expand]` that can't be read is an error, not a warning. | A missing variable should be noticed. |
+| An approval covers the file's path and content, not the host config. | Only the user can change the host config (S6). |
+| The rejected variable names gain `RUBYLIB`, `NODE_PATH`, and `JAVA_TOOL_OPTIONS`, but not `GIT_*` or proxy settings. | Some of the others can hold credentials (S12). |

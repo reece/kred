@@ -9,6 +9,7 @@ pub mod config;
 mod daemon;
 pub mod error;
 pub mod keeper;
+pub mod manifest;
 mod prompt;
 mod protocol;
 pub mod record;

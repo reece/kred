@@ -122,6 +122,14 @@ impl Uri {
     pub fn field(&self) -> Option<&str> {
         self.field.as_deref()
     }
+
+    /// The same URI without its field.
+    pub fn record(&self) -> Uri {
+        Uri {
+            field: None,
+            ..self.clone()
+        }
+    }
 }
 
 impl fmt::Display for Uri {

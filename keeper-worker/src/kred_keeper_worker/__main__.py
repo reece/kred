@@ -51,6 +51,7 @@ def main() -> int:
 
 def handle(vault: Vault, request: dict) -> dict:
     op = {
+        "sync": vault.sync,
         "list": vault.list_records,
         "get": vault.get_record,
         "create": vault.create_record,

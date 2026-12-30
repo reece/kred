@@ -150,14 +150,23 @@ impl Config {
 }
 
 fn config_path() -> Result<PathBuf> {
+    Ok(user_dir("XDG_CONFIG_HOME", ".config")?.join("config.toml"))
+}
+
+/// Where `kred` keeps what it records itself, such as approvals.
+pub fn state_dir() -> Result<PathBuf> {
+    user_dir("XDG_STATE_HOME", ".local/state")
+}
+
+fn user_dir(variable: &str, in_home: &str) -> Result<PathBuf> {
     let absolute = |name| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
     };
-    absolute("XDG_CONFIG_HOME")
-        .or_else(|| Some(absolute("HOME")?.join(".config")))
-        .map(|dir| dir.join("kred/config.toml"))
+    absolute(variable)
+        .or_else(|| Some(absolute("HOME")?.join(in_home)))
+        .map(|dir| dir.join("kred"))
         .ok_or_else(|| Error::usage("HOME is not set"))
 }
 

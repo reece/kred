@@ -53,12 +53,43 @@ kred lock                                   # lock everything now
   through the vault. `root = ""` is the whole Keeper vault.
 - Errors are JSON on stderr, with an exit status for each kind.
 
+## Environment variables
+
+`kred.toml` in a project says which fields a command needs. It holds no values,
+so it can be committed.
+
+```toml
+[env]
+ACME_SECRET = "kred://test/hello#key"
+
+[expand]
+"kred://test/db" = "DB_"                    # DB_PASSWORD, and so on for each field
+```
+
+```sh
+kred allow                                  # shows what it asks for; again after any change
+kred auth                                   # unlocks only these records, to read
+kred run -- ./deploy.sh
+```
+
+For [direnv](https://direnv.net), put this in `.envrc`. Run `direnv reload` after
+`kred auth`. To keep a project unlocked all day, use `kred auth --idle 8h`.
+
+```sh
+watch_file kred.toml
+kred_out="$(kred env)" || exit 1
+eval "$kred_out"
+unset kred_out
+```
+
+In fish, use `kred env --shell fish | source`.
+
 ## Limitations
 
 - If persistent login is off in Keeper, `kred` asks for your password at each
   new login. It doesn't change that setting.
 - While a vault is unlocked, any process running as you can use it.
-- There is no audit log, `kred run`, `kred env`, or delete yet.
+- There is no audit log or delete yet.
 
 ## Documentation
 

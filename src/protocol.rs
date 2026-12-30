@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use crate::record::Fields;
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 const MAX_MESSAGE: u32 = 256 << 20;
 
@@ -26,18 +26,26 @@ pub struct Request {
 #[serde(tag = "op", rename_all = "lowercase")]
 pub enum Op {
     Grant {
-        vault: String,
+        scope: Scope,
         idle_secs: u64,
         ttl_secs: u64,
     },
     /// One byte that carries the worker's socket follows this message.
     Worker,
     Lock,
+    /// Drops the grant for a manifest, given by its real path.
+    Revoke {
+        manifest: String,
+    },
     List {
         uri: String,
     },
     Get {
         uri: String,
+    },
+    /// Reads several records or fields, each only as its URI is written.
+    Resolve {
+        uris: Vec<String>,
     },
     Create {
         uri: String,
@@ -50,6 +58,16 @@ pub enum Op {
     },
 }
 
+/// What a grant covers.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    /// A whole vault, to read and write.
+    Vault(String),
+    /// The records that a manifest names, to read.
+    Manifest { path: String, records: Vec<String> },
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
@@ -57,11 +75,17 @@ pub enum Reply {
     /// The grant needs a Keeper login first.
     NeedWorker,
     Records(Vec<Listed>),
-    Record {
-        fields: Fields,
-        /// Names of fields that can't be read.
-        omitted: Vec<String>,
-    },
+    Record(Contents),
+    /// One for each URI, in order.
+    Resolved(Vec<Contents>),
+}
+
+/// What a URI gives: every field of a record, or only the one it names.
+#[derive(Serialize, Deserialize)]
+pub struct Contents {
+    pub fields: Fields,
+    /// Names of fields that can't be read.
+    pub omitted: Vec<String>,
 }
 
 /// A record in `kred ls`.

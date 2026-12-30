@@ -97,22 +97,16 @@ With no `--vault`, `kred auth` unlocks only the records that `kred.toml` names. 
 
 #### Example 5: Load the variables from `.envrc`
 
-`.envrc`:
-
 ```bash
-watch_file .envrc.kred kred.toml
-source .envrc.kred || return 1
+watch_file kred.toml
+kred_out="$(kred env)" || exit 1
+eval "$kred_out"
+unset kred_out
 ```
 
-`.envrc.kred`:
+The output is captured before `eval` because `eval "$(kred env)"` succeeds even when `kred env` fails. `exit 1` makes direnv itself fail. With `return 1`, `direnv exec` runs the command without the variables. The code belongs in `.envrc` because direnv doesn't check files that `.envrc` sources.
 
-```bash
-_kred_out="$(kred env --shell sh)" || { unset _kred_out; echo "kred env failed" >&2; return 1; }
-eval "$_kred_out"
-unset _kred_out
-```
-
-The output is captured before `eval` because `eval "$(kred env)"` succeeds even when `kred env` fails. Neither file contains values, so both can be committed. After rotating a credential, run `direnv reload`.
+`.envrc` and `kred.toml` contain no values, so both can be committed. After unlocking, or after rotating a credential, run `direnv reload`. If you rotated it outside `kred`, run `kred auth` first.
 
 ## 1. Scope
 
@@ -321,30 +315,31 @@ DB_PASSWORD = "kred://personal/Work/db%20prod#password"
 - `[expand]` adds every field of a record as the prefix plus the uppercase field name, with `.` replaced by `_`. An `[env]` entry overrides an expanded one. Any other collision is an error.
 - Discovery uses the nearest `kred.toml` in the working directory or its parents. Files are never merged. `--manifest PATH` overrides discovery. Errors name the file used.
 - Unknown top-level tables and keys are errors.
-- A missing field, or a value that isn't a single string, is an error.
+- A missing field, or a value that isn't a single string, is an error. In `[expand]`, that includes fields that can't be read, but not empty fields or fields that `[env]` overrides.
+- An `[expand]` prefix can't be empty.
 
-Variable names must match `[A-Za-z_][A-Za-z0-9_]*`, checked after expansion. These names are always rejected, because they can change what code runs: `PATH`, `IFS`, `ENV`, `BASH_ENV`, `PROMPT_COMMAND`, `LD_*`, `DYLD_*`, `PYTHON*`, `PERL5*`, `RUBYOPT`, `NODE_OPTIONS`.
+Variable names must match `[A-Za-z_][A-Za-z0-9_]*`, checked after expansion. These names are always rejected, because they can change what code runs: `PATH`, `IFS`, `ENV`, `BASH_ENV`, `PROMPT_COMMAND`, `LD_*`, `DYLD_*`, `PYTHON*`, `PERL5*`, `RUBYOPT`, `RUBYLIB`, `NODE_OPTIONS`, `NODE_PATH`, `JAVA_TOOL_OPTIONS`. The list can't be complete. Reading a manifest before approving it is the real protection.
 
 ### 5.1 Manifest approval
 
 A manifest from a cloned repository could request any mapped vault, so it must be approved before use.
 
-- `kred allow [PATH]` lists every variable and URI in the manifest and asks for confirmation. It requires a TTY. It records the file's real path and SHA-256 in `$XDG_STATE_HOME/kred/allowed/`.
-- `kred deny [PATH]` removes the approval.
+- `kred allow [PATH]` lists every variable and URI in the manifest, and where each vault is, and asks for confirmation. An `[expand]` entry is shown as its prefix and record, because its fields aren't known yet. It requires a TTY. It records the file's real path and SHA-256 in `$XDG_STATE_HOME/kred/allowed/`.
+- `kred deny [PATH]` removes the approval. Both commands also drop the manifest's grant.
 - `auth` (without `--vault`), `run`, and `env` fail with NOT_ALLOWED if the manifest is unapproved or has changed. This applies to `--manifest` too.
 - Each command reads the file once, and hashes and parses the same bytes.
 
 ### 5.2 Commands
 
 - `kred run -- CMD...` resolves every variable, then replaces itself with `CMD` using `exec`. Signals and exit status are therefore the command's own.
-- `kred env` prints shell-quoted `export` lines. It resolves everything before printing anything. It refuses to write to a TTY unless `--mask=off` is given.
+- `kred env` prints shell-quoted `export` lines, or `set -gx` lines with `--shell fish`. It resolves everything before printing anything. It refuses to write to a TTY unless `--mask=off` is given.
 - Neither command ever outputs or injects masked values.
 
 ## 6. CLI
 
 | Command | Behavior | Milestone |
 |---|---|---|
-| `kred auth [--vault NAME]... [--idle 15m] [--ttl 8h]` | Unlock the manifest's records, or whole vaults (section 7.1). | M3 |
+| `kred auth [--vault NAME]... [--manifest PATH] [--idle 15m] [--ttl 8h]` | Unlock the manifest's records, or whole vaults (section 7.1). | M3 |
 | `kred lock` | Drop all grants and stop the daemon. | M3 |
 | `kred status` | Show current grants, their expiry, and versions. | M3 |
 | `kred ls [URI] [--uri]` | With no URI, list configured vaults and their backends; memory vaults are marked `(ephemeral)`. With a URI, list record and field names. | M3 |
@@ -384,7 +379,7 @@ The daemon is the `kred` binary running in the background. `kred auth` starts it
 - **Directory:** created with mode 0700. If it already exists and is a symlink, has another owner, or has another mode, fail. Never repair it.
 - **Peer check:** both sides verify that the other has the same UID before sending anything (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
 - **Single instance:** the daemon holds a file lock for its lifetime. It replaces a stale socket only while holding the lock.
-- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `lock`, `status`, `list`, `get`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `kred lock`.
+- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `revoke`, `lock`, `status`, `list`, `get`, `resolve`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `kred lock`.
 - **Cache:** the daemon keeps record names for each unlocked vault, and values for records it has fetched. It refreshes every 5 minutes, and after each write. A refresh builds a new snapshot and swaps it in, so reads never see a partial vault.
 - **Performance target:** warm `kred get` under 0.5 s at p95.
 
@@ -399,7 +394,8 @@ A grant is permission to use part of a vault for a limited time. Every read or w
 
 - With no manifest and no `--vault`, `kred auth` fails with USAGE.
 - Each grant expires after `--idle` without use (default 15m), or `--ttl` after it was issued (default 8h).
-- Running `kred auth` again adds a grant. For the same scope, it replaces the old one.
+- Running `kred auth` again adds a grant. For the same vault or manifest path, it replaces the old one. It also fetches changes made elsewhere.
+- A manifest grant covers the exact URIs of the manifest's records, read only as written. If several grants cover a request, the one with the fewest records is used, and only its idle timer is reset.
 - A changed manifest needs `kred allow`, then `kred auth`.
 - Grants apply to the whole user session, not to one shell or project. A process running in a dev project can use a prd grant that is still active elsewhere. Use `kred lock` or a short `--ttl` to limit this.
 
