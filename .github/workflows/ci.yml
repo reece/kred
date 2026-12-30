@@ -89,6 +89,8 @@ jobs:
       - uses: taiki-e/install-action@v2.91.5
         with:
           tool: just@1.58.0
+      - name: Install the shells and direnv that the tests use
+        run: sudo apt-get update && sudo apt-get install -y direnv fish zsh
       - run: just test-e2e
 
   build:

@@ -25,6 +25,8 @@ pub enum Code {
     Ambiguous,
     /// Vault not in the host config.
     UnmappedVault,
+    /// Manifest not approved.
+    NotAllowed,
     /// The backend or field type can't do this.
     Unsupported,
     /// Backend or network failure.
@@ -42,6 +44,7 @@ impl Code {
             Code::Conflict => 83,
             Code::Ambiguous => 84,
             Code::UnmappedVault => 85,
+            Code::NotAllowed => 86,
             Code::Unsupported => 87,
             Code::Backend => 88,
         }

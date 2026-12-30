@@ -113,6 +113,11 @@ impl Worker {
         )
     }
 
+    /// Fetches changes made elsewhere since the last sync.
+    pub fn sync(&self) -> Result<()> {
+        self.call(json!({"op": "sync"}))
+    }
+
     pub fn list(&self, root: &[String]) -> Result<Vec<Summary>> {
         self.call(json!({"op": "list", "root": root}))
     }

@@ -1,16 +1,22 @@
 //! The `kred` command line (section 6 of the spec).
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::io::{self, IsTerminal, Read, Write};
-use std::path::PathBuf;
+use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand};
+use rustix::process::{
+    DumpableBehavior, Resource, Rlimit, getrlimit, set_dumpable_behavior, setrlimit,
+};
 use secrecy::ExposeSecret;
 use zeroize::Zeroizing;
 
 use crate::config::{Config, Mask};
 use crate::daemon::{self, Client};
-use crate::protocol::{Op, Reply};
+use crate::manifest::{self, Manifest, Shell, Variables, quote_sh};
+use crate::protocol::{Contents, Op, Reply, Scope};
 use crate::record::{Fields, Value};
 use crate::uri::encode_name;
 use crate::{Code, Error, Result, Uri, prompt, worker};
@@ -29,11 +35,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Unlock vaults, logging in to Keeper if needed
+    /// Unlock the records in kred.toml, or whole vaults
+    ///
+    /// Logs in to Keeper if needed, and fetches changes made elsewhere.
     Auth {
-        /// A vault to unlock; repeat for more
-        #[arg(long = "vault", value_name = "NAME", required = true)]
+        /// A whole vault to unlock, to read and write; repeat for more
+        #[arg(long = "vault", value_name = "NAME")]
         vaults: Vec<String>,
+        /// Unlock the records in this file, instead of the nearest kred.toml
+        #[arg(long, value_name = "FILE", conflicts_with = "vaults")]
+        manifest: Option<PathBuf>,
         /// Lock again after this long without use, e.g. 90s, 15m, 8h
         #[arg(long, default_value = "15m", value_parser = parse_duration)]
         idle: u64,
@@ -72,6 +83,36 @@ enum Command {
         #[arg(long, value_name = "FIELD")]
         unset: Vec<String>,
     },
+    /// Approve kred.toml, after showing what it asks for
+    Allow {
+        /// The file, instead of the nearest kred.toml
+        file: Option<PathBuf>,
+    },
+    /// Remove the approval of kred.toml
+    Deny {
+        /// The file, instead of the nearest kred.toml
+        file: Option<PathBuf>,
+    },
+    /// Run a command with the variables in kred.toml
+    Run {
+        /// Use this file, instead of the nearest kred.toml
+        #[arg(long, value_name = "FILE")]
+        manifest: Option<PathBuf>,
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<OsString>,
+    },
+    /// Print the variables in kred.toml as shell commands
+    Env {
+        /// Use this file, instead of the nearest kred.toml
+        #[arg(long, value_name = "FILE")]
+        manifest: Option<PathBuf>,
+        /// The syntax to print; sh also suits bash and zsh
+        #[arg(long, value_enum, default_value_t)]
+        shell: Shell,
+        /// Allow printing values on a terminal
+        #[arg(long, value_parser = ["off"])]
+        mask: Option<String>,
+    },
     /// Run the daemon in the foreground (started by `kred auth`)
     #[command(hide = true)]
     Daemon,
@@ -91,7 +132,7 @@ struct Input {
 /// Runs the command line and returns its exit status.
 pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
     let result = match Cli::try_parse_from(args) {
-        Ok(cli) => harden().and_then(|()| execute(cli.command)),
+        Ok(cli) => harden().and_then(|core_limit| execute(cli.command, core_limit)),
         Err(e) if !e.use_stderr() => {
             let _ = e.print();
             return 0;
@@ -108,20 +149,27 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> u8 {
 }
 
 /// Keeps credentials out of core dumps and away from other processes' debuggers.
-fn harden() -> Result<()> {
-    use rustix::process::{DumpableBehavior, Resource, Rlimit};
+/// Returns the original limit on core dumps.
+fn harden() -> Result<Rlimit> {
+    let original = getrlimit(Resource::Core);
     let none = Rlimit {
         current: Some(0),
-        maximum: Some(0),
+        maximum: original.maximum,
     };
-    rustix::process::setrlimit(Resource::Core, none)
-        .and_then(|()| rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable))
+    setrlimit(Resource::Core, none)
+        .and_then(|()| set_dumpable_behavior(DumpableBehavior::NotDumpable))
+        .map(|()| original)
         .map_err(|e| Error::internal(format!("cannot disable core dumps: {e}")))
 }
 
-fn execute(command: Command) -> Result<()> {
+fn execute(command: Command, core_limit: Rlimit) -> Result<()> {
     match command {
-        Command::Auth { vaults, idle, ttl } => auth(&vaults, idle, ttl),
+        Command::Auth {
+            vaults,
+            manifest,
+            idle,
+            ttl,
+        } => auth(&vaults, manifest.as_deref(), idle, ttl),
         Command::Lock => match Client::connect()? {
             Some(client) => client.call(Op::Lock).map(drop),
             None => Ok(()),
@@ -165,22 +213,65 @@ fn execute(command: Command) -> Result<()> {
             )
             .map(drop)
         }
+        Command::Allow { file } => allow(file.as_deref()),
+        Command::Deny { file } => {
+            let path = manifest::deny(file.as_deref())?;
+            revoke(&path)?;
+            eprintln!("Denied {}", display(&path, true));
+            Ok(())
+        }
+        Command::Run { manifest, command } => {
+            run_command(&variables(manifest.as_deref())?, &command, core_limit)
+        }
+        Command::Env {
+            manifest,
+            shell,
+            mask,
+        } => {
+            if io::stdout().is_terminal() && mask.is_none() {
+                return Err(Error::usage("env would show credentials on the terminal")
+                    .hint("add --mask=off to show them"));
+            }
+            let mut out = Zeroizing::new(String::new());
+            for (name, value) in &variables(manifest.as_deref())? {
+                out.push_str(&Zeroizing::new(shell.export(name, value.expose_secret())));
+            }
+            print(&out)
+        }
         Command::Daemon => {
             daemon::serve().map_err(|e| Error::internal(format!("the daemon failed: {e}")))
         }
     }
 }
 
-fn auth(vaults: &[String], idle_secs: u64, ttl_secs: u64) -> Result<()> {
+fn auth(vaults: &[String], manifest: Option<&Path>, idle_secs: u64, ttl_secs: u64) -> Result<()> {
     let config = Config::load()?;
     for vault in vaults {
         config.root(vault)?;
     }
-    let client = Client::start()?;
+    let mut scopes: Vec<(Scope, String)> = Vec::new();
     for vault in vaults {
+        scopes.push((Scope::Vault(vault.clone()), vault.clone()));
+    }
+    if vaults.is_empty() {
+        let manifest = Manifest::load_allowed(manifest).map_err(|e| match e.hint {
+            None if manifest.is_none() => e.hint("or give a vault with --vault"),
+            _ => e,
+        })?;
+        let mut records: Vec<String> = Vec::new();
+        for uri in manifest.uris() {
+            config.root(uri.vault())?;
+            records.push(uri.record().to_string());
+        }
+        let path = manifest.path().to_string();
+        let what = format!("the records in {}", display(&path, true));
+        scopes.push((Scope::Manifest { path, records }, what));
+    }
+    let client = Client::start()?;
+    for (scope, what) in scopes {
         let grant = || {
             client.call(Op::Grant {
-                vault: vault.clone(),
+                scope: scope.clone(),
                 idle_secs,
                 ttl_secs,
             })
@@ -191,9 +282,102 @@ fn auth(vaults: &[String], idle_secs: u64, ttl_secs: u64) -> Result<()> {
                 return Err(Error::new(Code::Backend, "the Keeper worker stopped"));
             }
         }
-        eprintln!("Unlocked {vault}");
+        eprintln!("Unlocked {what}");
     }
     Ok(())
+}
+
+/// Shows everything that a manifest asks for, and approves it if the person agrees.
+fn allow(file: Option<&Path>) -> Result<()> {
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Err(Error::usage("allow needs a terminal, to ask you"));
+    }
+    let config = Config::load()?;
+    let manifest = Manifest::load(file)?;
+    let mut text = format!("{}\n", display(manifest.path(), true));
+    for (name, uri) in &manifest.env {
+        text += &format!("  {name} = {uri}\n");
+    }
+    for (prefix, uri) in &manifest.expand {
+        text += &format!("  {prefix}* = every field of {uri}\n");
+    }
+    let vaults: BTreeSet<&str> = manifest.uris().map(Uri::vault).collect();
+    for vault in vaults {
+        let place = match config.root(vault) {
+            Ok(root) if root.is_empty() => "all of Keeper".to_string(),
+            Ok(root) => format!("Keeper folder {}", root.join(" > ")),
+            Err(_) => "not in the host config".to_string(),
+        };
+        text += &format!(
+            "  vault {} is {}\n",
+            display(vault, true),
+            display(&place, true)
+        );
+    }
+    eprint!("{text}Allow this? [y/N] ");
+    let mut answer = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|e| Error::usage(format!("cannot read the answer: {e}")))?;
+    if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+        return Err(Error::usage("not allowed; nothing was changed"));
+    }
+    manifest.allow()?;
+    revoke(manifest.path())
+}
+
+/// Drops a manifest's grant, which may be for older content.
+fn revoke(path: &str) -> Result<()> {
+    let manifest = path.to_string();
+    match Client::connect()? {
+        Some(client) => client.call(Op::Revoke { manifest }).map(drop),
+        None => Ok(()),
+    }
+}
+
+/// Every variable of an approved manifest, or an error if any is missing.
+fn variables(file: Option<&Path>) -> Result<Variables> {
+    let manifest = Manifest::load_allowed(file)?;
+    let config = Config::load()?;
+    for uri in manifest.uris() {
+        config.check_vault(uri)?;
+    }
+    let uris: Vec<String> = manifest.uris().map(Uri::to_string).collect();
+    if uris.is_empty() {
+        return Ok(Variables::new());
+    }
+    let locked = || {
+        let message = format!("the records in {} are locked", manifest.path());
+        let command = match file {
+            None => "run kred auth".to_string(),
+            Some(_) => format!("run kred auth --manifest {}", quote_sh(manifest.path())),
+        };
+        Error::new(Code::AuthRequired, message).hint(command)
+    };
+    let client = Client::connect()?.ok_or_else(locked)?;
+    match client.call(Op::Resolve { uris }) {
+        Ok(Reply::Resolved(answers)) => manifest.variables(answers),
+        Ok(_) => Err(unexpected()),
+        Err(e) if e.code == Code::AuthRequired => Err(locked()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Replaces this process with the command, so that signals and the exit status
+/// are the command's own. Returns only if that fails.
+fn run_command(variables: &Variables, command: &[OsString], core_limit: Rlimit) -> Result<()> {
+    setrlimit(Resource::Core, core_limit)
+        .map_err(|e| Error::internal(format!("cannot restore the core dump limit: {e}")))?;
+    let (program, args) = command.split_first().expect("clap requires a command");
+    let e = std::process::Command::new(program)
+        .args(args)
+        .envs(variables.iter().map(|(k, v)| (k, v.expose_secret())))
+        .exec();
+    Err(Error::usage(format!(
+        "cannot run {}: {e}",
+        program.display()
+    )))
 }
 
 /// Sends a request about a vault to the running daemon.
@@ -257,7 +441,8 @@ fn get(uri: &str, mask: Option<Mask>) -> Result<()> {
         Mask::Off => false,
     };
     let text = uri.to_string();
-    let Reply::Record { fields, omitted } = call(&text, Op::Get { uri: text.clone() })? else {
+    let Reply::Record(Contents { fields, omitted }) = call(&text, Op::Get { uri: text.clone() })?
+    else {
         return Err(unexpected());
     };
     let fields = if masked { fields.masked() } else { fields };
