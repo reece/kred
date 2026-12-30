@@ -85,3 +85,14 @@
 | A field in `[expand]` that can't be read is an error, not a warning. | A missing variable should be noticed. |
 | An approval covers the file's path and content, not the host config. | Only the user can change the host config (S6). |
 | The rejected variable names gain `RUBYLIB`, `NODE_PATH`, and `JAVA_TOOL_OPTIONS`, but not `GIT_*` or proxy settings. | Some of the others can hold credentials (S12). |
+
+## Made by Claude for `status` and the audit log
+
+| Decision | Reason |
+|---|---|
+| There is no `debug.jsonl`. | The audit log already has each request's timing and error code. |
+| `kred auth` works without a terminal if Keeper needs no password, and doesn't confirm `--vault`. | Any process running as the user can imitate a terminal, so a check would add only friction (S9). |
+| `kred auth --vault` still allows writing. | It is the only way to unlock a vault for writing (S10). |
+| Errors stay JSON on a terminal. There is no `get --out` or `config init`. | Not needed yet (E4, E6, E8). |
+| `run` and `env` report the first failing variable. | Simpler (E5). |
+| Old logs are moved aside at 10 MB or 30 days, and removed 60 days after that. | No entry is kept for more than 90 days. |

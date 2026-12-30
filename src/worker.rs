@@ -4,7 +4,7 @@ use std::io;
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use serde::de::DeserializeOwned;
@@ -55,19 +55,35 @@ enum Answer<T> {
     Error(Error),
 }
 
+fn cannot_run(python: &Path, e: &io::Error) -> Error {
+    let message = format!(
+        "cannot run the Keeper worker with {}: {e}",
+        python.display()
+    );
+    Error::new(Code::Backend, message)
+        .hint("run `uv sync --locked` in keeper-worker/, and check python in the host config")
+}
+
+/// Fails unless the interpreter has the worker installed. Doesn't log in.
+pub fn check(python: &Path) -> Result<()> {
+    let output = Command::new(python)
+        .args(["-I", "-m", "kred_keeper_worker", "check"])
+        .current_dir("/")
+        .env_clear()
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| cannot_run(python, &e))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let e = io::Error::other("the worker is not installed there");
+    Err(cannot_run(python, &e))
+}
+
 /// Starts a worker on the user's terminal, and returns its socket once the
 /// login has finished.
 pub fn login(python: &Path) -> Result<UnixStream> {
-    let failed = |e: io::Error| {
-        Error::new(
-            Code::Backend,
-            format!(
-                "cannot run the Keeper worker with {}: {e}",
-                python.display()
-            ),
-        )
-        .hint("run `uv sync --locked` in keeper-worker/, and check python in the host config")
-    };
+    let failed = |e| cannot_run(python, &e);
     let (ours, theirs) = UnixStream::pair().map_err(failed)?;
     // The worker must inherit this one descriptor.
     rustix::io::fcntl_setfd(&theirs, rustix::io::FdFlags::empty()).map_err(|e| failed(e.into()))?;

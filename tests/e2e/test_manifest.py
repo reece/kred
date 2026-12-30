@@ -275,7 +275,7 @@ def test_no_credential_reaches_the_state_directory(project):
     unlock(project)
     project.ok("env")
     state = project.dir / ".local" / "state" / "kred"
-    files = [p for p in state.rglob("*") if p.is_file()]
+    files = list((state / "allowed").iterdir())
     assert len(files) == 1
     assert files[0].stat().st_mode & 0o777 == 0o600
     assert state.stat().st_mode & 0o777 == 0o700

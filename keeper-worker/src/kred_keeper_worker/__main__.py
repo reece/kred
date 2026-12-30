@@ -1,7 +1,8 @@
 """Entry point: log in at the terminal, detach, then serve the daemon.
 
 Run as `python -I -m kred_keeper_worker FD`, where FD is one end of a socket
-pair. Messages are JSON with a 4-byte big-endian length.
+pair. Messages are JSON with a 4-byte big-endian length. With `check` instead of
+FD, it only tests that it is installed.
 """
 
 import ctypes
@@ -23,6 +24,8 @@ PR_SET_DUMPABLE = 4
 
 
 def main() -> int:
+    if sys.argv[1] == "check":  # everything needed was imported
+        return 0
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if sys.platform == "linux":
         ctypes.CDLL(None).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)

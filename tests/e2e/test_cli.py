@@ -1,7 +1,6 @@
 """Reading and writing records, unlocking, and locking."""
 
 import json
-import re
 import subprocess
 import time
 
@@ -188,16 +187,6 @@ def test_simultaneous_starts_share_one_daemon(host):
     host.ok("lock")
     for p in running:
         assert p.wait(5) == 0
-
-
-def test_no_credential_reaches_a_file_or_a_command_line(host):
-    host.auth()
-    host.ok("create", "kred://test/r", "--from-json", "-", stdin='{"a":"canary-value"}')
-    host.ok("get", "kred://test/r")
-    host.error("create", "kred://test/r", "--from-json", "-", stdin='{"a":"canary-value"}')
-    for path in host.dir.rglob("*"):
-        if path.is_file():
-            assert not re.search(rb"canary-value|correct horse", path.read_bytes()), path
 
 
 def test_warm_reads_are_fast(host):

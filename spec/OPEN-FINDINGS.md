@@ -16,19 +16,9 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 
 - **S4.** Commander's cache keeps a vault's values for as long as the worker runs, even if that vault's own grant has expired. Decide whether that is acceptable. (Expiry itself now counts time asleep.)
 - **S5.** The socket path depends on `XDG_RUNTIME_DIR`, so two daemons can run and `kred lock` stops only one. Keep the single-instance lock at one fixed path that records the process ID and socket.
-- **T6.** `kred lock` is itself versioned, so it can't fix a version mismatch. Freeze the message format of `lock` and `status`.
 - **T7.** A new daemon has no grants, so by the spec it exits at once. Exit after 10 seconds with no grants and no connections. Re-read the config at each grant, and drop grants for vaults that changed.
 - **T8.** The commands, protocol, and trait don't match. Add `sync` to both the protocol and the trait. Build every protocol operation for the memory backend in M2, with a test backend that injects errors. Answer a multi-variable request from one snapshot.
 - **Question.** Must the first release support macOS, Linux, or both? macOS needs its own socket path and clock, and a test of the login handoff.
-
-## M3: CLI
-
-- **S9.** Expiry doesn't protect an unlocked, unattended computer, because `kred auth` can resume without a password. Require a terminal for `kred auth`, and confirm `--vault`. Say in section 11.1 that a process running as the user may also copy the Keeper device credentials.
-- **S10. Question:** make `kred auth --vault` read-only unless `--write` is given? Recommended. It would reverse a decision made by Claude.
-- **E4.** Print errors as text when stderr is a terminal, and as JSON otherwise. Give the reason for AUTH_REQUIRED.
-- **E5.** Report every failing manifest entry at once.
-- **E6.** Tools such as `kubectl` need files. Add `kred get --out FILE`, with mode 0600 and an atomic write. State whether field output ends in a newline.
-- **E8.** Accept a config file that others can read but not write. Add `kred config init`. Have `kred ls --uri` print field URIs.
 
 ## M4: Keeper, read-only
 
@@ -38,7 +28,6 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
   - **Question:** should a nested vault be reachable only through the inner vault? Recommended.
 - **S3.** One Keeper record can be linked into several folders, and folder names needn't be unique. Require `root` to match exactly one folder. Refuse writes to a record that is also linked outside the vault.
 - **S11.** `uv sync` installs the worker as editable, so it runs from the git checkout. Use `--no-editable --no-dev` outside any checkout, and pin the build tool.
-- **S13.** Repeat the canary test with the Python worker, in M4, M5, and M7. Audit `allow` and `deny`.
 - **T9.** A blocked worker can outlive `kred lock` by minutes. Add a watchdog thread, fail on throttling, and set deadlines.
 - **T10.** The terminal handoff works on Linux if the worker starts in `kred auth`'s process group, then calls `setsid()` and redirects its standard streams. Specify this, and the use of `SCM_RIGHTS`.
 

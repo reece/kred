@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::fs::{FlockOperation, flock};
 use rustix::net::{
@@ -21,10 +21,12 @@ use rustix::net::{
     SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
 };
 
+use crate::audit;
 use crate::config::Config;
 use crate::keeper::KeeperRecord;
 use crate::protocol::{
-    Contents, Listed, Op, Reply, Request, Response, Scope, VERSION, receive, send,
+    Answer, Contents, GrantStatus, Listed, Op, Reply, Request, Response, Scope, Status, VERSION,
+    receive, send,
 };
 use crate::uri::Target;
 use crate::worker::{Summary, Worker};
@@ -86,17 +88,22 @@ impl Client {
     }
 
     pub fn call(&self, op: Op) -> Response {
-        let lost = |e: io::Error| Error::internal(format!("lost the daemon: {e}"));
         let version = VERSION;
         send(&self.0, &Request { version, op }).map_err(lost)?;
-        receive::<Response>(&self.0)
-            .map_err(lost)?
-            .unwrap_or_else(|| Err(lost(io::Error::other("it closed the connection"))))
+        self.answer()
+    }
+
+    fn answer(&self) -> Response {
+        let answer = receive::<Answer>(&self.0).map_err(lost)?;
+        let answer = answer.ok_or_else(|| lost(io::Error::other("it closed the connection")))?;
+        if let Some(warning) = answer.warning {
+            eprintln!("warning: {warning}");
+        }
+        answer.result
     }
 
     /// Hands a logged-in worker's socket to the daemon.
     pub fn attach_worker(&self, worker: &UnixStream) -> Response {
-        let lost = |e: io::Error| Error::internal(format!("lost the daemon: {e}"));
         let (version, op) = (VERSION, Op::Worker);
         send(&self.0, &Request { version, op }).map_err(lost)?;
         let fds = [worker.as_fd()];
@@ -110,10 +117,12 @@ impl Client {
             SendFlags::empty(),
         )
         .map_err(|e| lost(e.into()))?;
-        receive::<Response>(&self.0)
-            .map_err(lost)?
-            .unwrap_or_else(|| Err(lost(io::Error::other("it closed the connection"))))
+        self.answer()
     }
+}
+
+fn lost(e: io::Error) -> Error {
+    Error::internal(format!("lost the daemon: {e}"))
 }
 
 fn receive_fd(stream: &UnixStream) -> io::Result<OwnedFd> {
@@ -159,10 +168,11 @@ fn bad_dir(dir: &Path, e: io::Error) -> Error {
     Error::internal(format!("unsafe socket directory {}: {e}", dir.display()))
 }
 
-fn check_peer(stream: &UnixStream) -> io::Result<()> {
+/// Returns the other side's process ID, if it is this user's.
+fn check_peer(stream: &UnixStream) -> io::Result<i32> {
     let peer = rustix::net::sockopt::socket_peercred(stream)?;
     if peer.uid.as_raw() == uid() {
-        Ok(())
+        Ok(peer.pid.as_raw_nonzero().get())
     } else {
         Err(io::Error::other("the other side belongs to another user"))
     }
@@ -202,11 +212,26 @@ enum Access {
 }
 
 /// What a grant is kept under. A new grant replaces the old one.
-#[derive(PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
     Vault(String),
     /// The manifest's real path.
     Manifest(String),
+}
+
+impl From<&Key> for audit::Subject {
+    fn from(key: &Key) -> Self {
+        match key {
+            Key::Vault(vault) => audit::Subject {
+                uri: Some(format!("kred://{}", crate::uri::encode_name(vault))),
+                manifest: None,
+            },
+            Key::Manifest(path) => audit::Subject {
+                uri: None,
+                manifest: Some(path.clone()),
+            },
+        }
+    }
 }
 
 /// How a URI's path may be read.
@@ -228,6 +253,8 @@ fn now() -> Duration {
 struct State {
     grants: HashMap<Key, Grant>,
     worker: Option<Worker>,
+    /// What the current request has used so far. All but the last succeeded.
+    used: Vec<audit::Subject>,
 }
 
 #[derive(Default)]
@@ -255,6 +282,7 @@ pub fn serve() -> io::Result<()> {
         _ => {}
     }
     let listener = UnixListener::bind(&socket)?;
+    let _ = audit::tidy(); // a real problem shows at the first entry
 
     let daemon = Arc::new(Daemon::default());
     thread::spawn({
@@ -263,13 +291,13 @@ pub fn serve() -> io::Result<()> {
     });
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        if check_peer(&stream).is_err() {
+        let Ok(pid) = check_peer(&stream) else {
             continue;
-        }
+        };
         let daemon = Arc::clone(&daemon);
         daemon.connections.fetch_add(1, Ordering::SeqCst);
         thread::spawn(move || {
-            let _ = daemon.converse(&stream);
+            let _ = daemon.converse(&stream, pid);
             daemon.connections.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -302,7 +330,13 @@ impl Daemon {
             thread::sleep(Duration::from_secs(1));
             let mut state = self.state();
             let now = now();
-            state.grants.retain(|_, grant| grant.is_current(now));
+            state.grants.retain(|key, grant| {
+                let current = grant.is_current(now);
+                if !current {
+                    let _ = audit::record("expire", &[key.into()], "ok", None, None);
+                }
+                current
+            });
             if !state.grants.is_empty() || self.connections.load(Ordering::SeqCst) > 0 {
                 unused_since = now;
             } else {
@@ -315,36 +349,102 @@ impl Daemon {
         }
     }
 
-    fn converse(&self, stream: &UnixStream) -> io::Result<()> {
+    fn converse(&self, stream: &UnixStream, pid: i32) -> io::Result<()> {
         while let Some(message) = receive::<serde_json::Value>(stream)? {
             // Checked before the version and without the state's lock, so that
             // `kred lock` always works.
             if message["op"] == "lock" {
-                send(stream, &Response::Ok(Reply::Done))?;
+                let nothing = audit::Subject::default();
+                let warning = audit::record("lock", &[nothing], "ok", None, Some(pid));
+                let result = Ok(Reply::Done);
+                send(stream, &Answer { result, warning })?;
                 std::process::exit(0);
             }
-            let response = match serde_json::from_value::<Request>(message) {
+            if message["op"] == "status" {
+                let status = self.state().status();
+                send(stream, &Answer::from(Ok(Reply::Status(status))))?;
+                continue;
+            }
+            let answer = match serde_json::from_value::<Request>(message) {
                 Ok(request) if request.version == VERSION => match request.op {
                     Op::Worker => {
                         let worker = Worker::new(receive_fd(stream)?.into())?;
                         self.state().worker = Some(worker);
-                        Ok(Reply::Done)
+                        Ok(Reply::Done).into()
                     }
-                    op => self.state().handle(op),
+                    op => self.state().handle(op, pid),
                 },
                 _ => Err(
                     Error::usage("the running daemon is a different version of kred")
                         .hint("run kred lock, then kred auth"),
-                ),
+                )
+                .into(),
             };
-            send(stream, &response)?;
+            send(stream, &answer)?;
         }
         Ok(())
     }
 }
 
 impl State {
-    fn handle(&mut self, op: Op) -> Response {
+    /// Performs a request and records it. A write needs a working audit log.
+    fn handle(&mut self, op: Op, pid: i32) -> Answer {
+        let event = match op {
+            Op::Grant { .. } => "grant",
+            Op::Revoke { .. } => "revoke",
+            Op::List { .. } => "list",
+            Op::Get { .. } | Op::Resolve { .. } => "get",
+            Op::Create { .. } => "create",
+            Op::Update { .. } => "update",
+            Op::Worker | Op::Lock | Op::Status => unreachable!("handled by the connection"),
+        };
+        if matches!(op, Op::Create { .. } | Op::Update { .. })
+            && let Err(e) = audit::check()
+        {
+            let message = format!("nothing was changed, because the audit log failed: {e}");
+            return Err(Error::internal(message)).into();
+        }
+        self.used.clear();
+        let start = Instant::now();
+        let result = self.run(op);
+        if let Ok(Reply::NeedWorker) = result {
+            return result.into(); // the client logs in and asks again
+        }
+        let outcome = match &result {
+            Ok(_) => "ok".to_string(),
+            Err(e) => e.code.name(),
+        };
+        let latency = Some(start.elapsed());
+        let warning = audit::record(event, &self.used, &outcome, latency, Some(pid));
+        Answer { result, warning }
+    }
+
+    fn status(&self) -> Status {
+        let now = now();
+        let current = self.grants.iter().filter(|(_, g)| g.is_current(now));
+        let mut grants: Vec<GrantStatus> = current
+            .map(|(key, grant)| {
+                let (vault, manifest) = match key.clone() {
+                    Key::Vault(vault) => (Some(vault), None),
+                    Key::Manifest(path) => (None, Some(path)),
+                };
+                let ttl = grant.expires_at - now;
+                GrantStatus {
+                    vault,
+                    manifest,
+                    idle_secs_left: (grant.used_at + grant.idle - now).min(ttl).as_secs(),
+                    ttl_secs_left: ttl.as_secs(),
+                }
+            })
+            .collect();
+        grants.sort_by(|a, b| (&a.manifest, &a.vault).cmp(&(&b.manifest, &b.vault)));
+        Status {
+            version: crate::PKG_VERSION.to_string(),
+            grants,
+        }
+    }
+
+    fn run(&mut self, op: Op) -> Response {
         self.perform(op).map_err(|e| {
             if e.code != Code::AuthRequired || e.hint.is_some() {
                 return e;
@@ -364,20 +464,25 @@ impl State {
                 idle_secs,
                 ttl_secs,
             } => {
+                let key = match &scope {
+                    Scope::Vault(vault) => Key::Vault(vault.clone()),
+                    Scope::Manifest { path, .. } => Key::Manifest(path.clone()),
+                };
+                self.used.push((&key).into());
                 let config = Config::load()?;
                 let mut roots = BTreeMap::new();
-                let (key, records) = match scope {
+                let records = match scope {
                     Scope::Vault(vault) => {
                         roots.insert(vault.clone(), config.root(&vault)?);
-                        (Key::Vault(vault), None)
+                        None
                     }
-                    Scope::Manifest { path, records } => {
+                    Scope::Manifest { records, .. } => {
                         for uri in &records {
                             let vault = parse(uri)?.vault().to_string();
                             let root = config.root(&vault)?;
                             roots.insert(vault, root);
                         }
-                        (Key::Manifest(path), Some(records.into_iter().collect()))
+                        Some(records.into_iter().collect())
                     }
                 };
                 match &self.worker {
@@ -401,7 +506,10 @@ impl State {
                 Ok(Reply::Done)
             }
             Op::Revoke { manifest } => {
-                self.grants.remove(&Key::Manifest(manifest));
+                let key = Key::Manifest(manifest);
+                if self.grants.remove(&key).is_some() {
+                    self.used.push((&key).into());
+                }
                 Ok(Reply::Done)
             }
             Op::List { uri } => {
@@ -462,7 +570,7 @@ impl State {
                 worker.update(root, uid, |record| record.update(&fields, &unset))?;
                 Ok(Reply::Done)
             }
-            Op::Worker | Op::Lock => unreachable!("handled by the connection"),
+            Op::Worker | Op::Lock | Op::Status => unreachable!("handled by the connection"),
         }
     }
 
@@ -470,12 +578,19 @@ impl State {
     /// several grants, only the narrowest is used, and so kept from going idle.
     fn authorize(&mut self, uri: &Uri, access: Access) -> Result<(&Worker, &[String], Reading)> {
         let now = now();
-        let covering = self.grants.values_mut();
-        let covering = covering.filter(|g| g.is_current(now) && g.covers(uri, access));
+        let covering = self.grants.iter_mut();
+        let covering = covering.filter(|(_, g)| g.is_current(now) && g.covers(uri, access));
         let narrowest =
-            covering.min_by_key(|g| g.records.as_ref().map_or(usize::MAX, HashSet::len));
+            covering.min_by_key(|(_, g)| g.records.as_ref().map_or(usize::MAX, HashSet::len));
+        self.used.push(audit::Subject {
+            uri: Some(uri.to_string()),
+            manifest: match &narrowest {
+                Some((Key::Manifest(path), _)) => Some(path.clone()),
+                _ => None,
+            },
+        });
         match (&self.worker, narrowest) {
-            (Some(worker), Some(grant)) => {
+            (Some(worker), Some((_, grant))) => {
                 grant.used_at = now;
                 let reading = match grant.records {
                     Some(_) => Reading::Exact,

@@ -44,6 +44,8 @@ kred get kred://test/hello#key              # one value
 kred create kred://test/a/b --from-json -   # JSON on stdin; makes folder a
 kred update kred://test/a/b --prompt --unset old_key
 kred lock                                   # lock everything now
+kred status                                 # what is unlocked, and for how long
+kred config check                           # test the config, without logging in
 ```
 
 - Vaults lock after 15 minutes without use, or 8 hours in any case. Change this
@@ -52,6 +54,7 @@ kred lock                                   # lock everything now
 - `root` is a boundary. Nothing outside that folder can be read or written
   through the vault. `root = ""` is the whole Keeper vault.
 - Errors are JSON on stderr, with an exit status for each kind.
+- Every use is logged, without values, in `~/.local/state/kred/audit.jsonl`.
 
 ## Environment variables
 
@@ -89,7 +92,7 @@ In fish, use `kred env --shell fish | source`.
 - If persistent login is off in Keeper, `kred` asks for your password at each
   new login. It doesn't change that setting.
 - While a vault is unlocked, any process running as you can use it.
-- There is no audit log or delete yet.
+- There is no delete yet.
 
 ## Documentation
 
