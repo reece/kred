@@ -39,3 +39,13 @@
 | `cred+backend://` URIs, or a default backend | Replaced by vault mapping. |
 | Default mask or variable mapping hidden from the user | Implied behavior. |
 | Banning `/` in vault names | Suggested in review. The owner kept it. |
+
+## Made by Claude after the spec review, for the owner to confirm in the pull request
+
+| Decision | Reason |
+|---|---|
+| A Keeper label that is a valid field name is used unchanged. Others are converted. | Otherwise `API_KEY` reads back as `api_key`, and payloads don't round-trip. |
+| Legacy (version 2) Keeper records are readable but not writable. Record notes map to `notes`. | Without a mapping, their contents are silently missing. |
+| 2FA seeds and record references are listed but can't be read. | They are strings, so they would otherwise be exported like passwords. Reading can be added later. |
+| Each path has one canonical URI, and a URI is read as written first. | The grammar and encoding rules disagreed, and a canonical URI could be AMBIGUOUS. |
+| Names are compared exactly, with no Unicode normalization. | Least behavior. |
