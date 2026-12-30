@@ -36,6 +36,16 @@ pub enum Mask {
     Off,
 }
 
+impl Mask {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mask::Auto => "auto",
+            Mask::On => "on",
+            Mask::Off => "off",
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Backends {
@@ -149,7 +159,7 @@ impl Config {
     }
 }
 
-fn config_path() -> Result<PathBuf> {
+pub fn config_path() -> Result<PathBuf> {
     Ok(user_dir("XDG_CONFIG_HOME", ".config")?.join("config.toml"))
 }
 

@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use crate::record::Fields;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 const MAX_MESSAGE: u32 = 256 << 20;
 
@@ -32,7 +32,10 @@ pub enum Op {
     },
     /// One byte that carries the worker's socket follows this message.
     Worker,
+    /// The format of this request and the next, and of their answers, must
+    /// never change, so that they work across versions.
     Lock,
+    Status,
     /// Drops the grant for a manifest, given by its real path.
     Revoke {
         manifest: String,
@@ -78,6 +81,7 @@ pub enum Reply {
     Record(Contents),
     /// One for each URI, in order.
     Resolved(Vec<Contents>),
+    Status(Status),
 }
 
 /// What a URI gives: every field of a record, or only the one it names.
@@ -97,7 +101,42 @@ pub struct Listed {
     pub fields: Vec<String>,
 }
 
+/// The daemon's version and its current grants.
+#[derive(Serialize, Deserialize)]
+pub struct Status {
+    pub version: String,
+    pub grants: Vec<GrantStatus>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GrantStatus {
+    /// Set for a grant to a whole vault.
+    pub vault: Option<String>,
+    /// Set for a grant to a manifest's records.
+    pub manifest: Option<String>,
+    pub idle_secs_left: u64,
+    pub ttl_secs_left: u64,
+}
+
 pub type Response = crate::Result<Reply>;
+
+/// What the daemon sends back.
+#[derive(Serialize, Deserialize)]
+pub struct Answer {
+    pub result: Response,
+    /// Something to tell the user even if the request succeeded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
+}
+
+impl From<Response> for Answer {
+    fn from(result: Response) -> Self {
+        Answer {
+            result,
+            warning: None,
+        }
+    }
+}
 
 pub fn send(mut stream: impl Write, message: &impl Serialize) -> io::Result<()> {
     let mut body = Zeroizing::new(vec![0; 4]);

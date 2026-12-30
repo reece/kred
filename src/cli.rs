@@ -13,7 +13,8 @@ use rustix::process::{
 use secrecy::ExposeSecret;
 use zeroize::Zeroizing;
 
-use crate::config::{Config, Mask};
+use crate::audit;
+use crate::config::{self, Config, Mask};
 use crate::daemon::{self, Client};
 use crate::manifest::{self, Manifest, Shell, Variables, quote_sh};
 use crate::protocol::{Contents, Op, Reply, Scope};
@@ -54,6 +55,8 @@ enum Command {
     },
     /// Lock every vault and stop the daemon
     Lock,
+    /// Show what is unlocked, and for how long
+    Status,
     /// List vaults, or the records and field names at a URI
     Ls {
         uri: Option<String>,
@@ -113,9 +116,18 @@ enum Command {
         #[arg(long, value_parser = ["off"])]
         mask: Option<String>,
     },
+    /// Look at the host config
+    #[command(subcommand)]
+    Config(ConfigCommand),
     /// Run the daemon in the foreground (started by `kred auth`)
     #[command(hide = true)]
     Daemon,
+}
+
+#[derive(Subcommand)]
+enum ConfigCommand {
+    /// Check the host config, the Keeper worker, and kred.toml if there is one
+    Check,
 }
 
 #[derive(Args)]
@@ -174,6 +186,8 @@ fn execute(command: Command, core_limit: Rlimit) -> Result<()> {
             Some(client) => client.call(Op::Lock).map(drop),
             None => Ok(()),
         },
+        Command::Status => status(),
+        Command::Config(ConfigCommand::Check) => check_config(),
         Command::Ls { uri, as_uris } => match uri {
             None => list_vaults(as_uris),
             Some(uri) => list_records(&uri, as_uris),
@@ -216,6 +230,7 @@ fn execute(command: Command, core_limit: Rlimit) -> Result<()> {
         Command::Allow { file } => allow(file.as_deref()),
         Command::Deny { file } => {
             let path = manifest::deny(file.as_deref())?;
+            log_approval("deny", &path);
             revoke(&path)?;
             eprintln!("Denied {}", display(&path, true));
             Ok(())
@@ -304,8 +319,7 @@ fn allow(file: Option<&Path>) -> Result<()> {
     let vaults: BTreeSet<&str> = manifest.uris().map(Uri::vault).collect();
     for vault in vaults {
         let place = match config.root(vault) {
-            Ok(root) if root.is_empty() => "all of Keeper".to_string(),
-            Ok(root) => format!("Keeper folder {}", root.join(" > ")),
+            Ok(root) => describe_root(&root),
             Err(_) => "not in the host config".to_string(),
         };
         text += &format!(
@@ -324,7 +338,109 @@ fn allow(file: Option<&Path>) -> Result<()> {
         return Err(Error::usage("not allowed; nothing was changed"));
     }
     manifest.allow()?;
+    log_approval("allow", manifest.path());
     revoke(manifest.path())
+}
+
+fn log_approval(event: &str, path: &str) {
+    let subject = audit::Subject {
+        uri: None,
+        manifest: Some(path.to_string()),
+    };
+    let pid = std::process::id() as i32;
+    if let Some(warning) = audit::record(event, &[subject], "ok", None, Some(pid)) {
+        eprintln!("warning: {warning}");
+    }
+}
+
+fn describe_root(root: &[String]) -> String {
+    if root.is_empty() {
+        "all of Keeper".to_string()
+    } else {
+        format!("Keeper folder {}", root.join(" > "))
+    }
+}
+
+fn status() -> Result<()> {
+    let terminal = io::stdout().is_terminal();
+    let mut out = format!("kred {}\n", crate::PKG_VERSION);
+    let status = match Client::connect()? {
+        None => None,
+        Some(client) => match client.call(Op::Status)? {
+            Reply::Status(status) => Some(status),
+            _ => return Err(unexpected()),
+        },
+    };
+    if let Some(status) = &status
+        && status.version != crate::PKG_VERSION
+    {
+        out += &format!("The daemon is version {}.\n", status.version);
+    }
+    let grants = status.map(|s| s.grants).unwrap_or_default();
+    if grants.is_empty() {
+        out += "Everything is locked.\n";
+    }
+    for grant in grants {
+        let what = match (grant.vault, grant.manifest) {
+            (Some(vault), _) => format!("vault {}, to read and write", display(&vault, terminal)),
+            (None, manifest) => {
+                let path = manifest.unwrap_or_default();
+                format!("records in {}, to read", display(&path, terminal))
+            }
+        };
+        out += &format!(
+            "Unlocked {what}: for {} if unused, {} at most\n",
+            format_duration(grant.idle_secs_left),
+            format_duration(grant.ttl_secs_left)
+        );
+    }
+    print(&out)
+}
+
+/// Validates the host config, the worker, and the nearest manifest. Reads no
+/// credentials, and doesn't need a login.
+fn check_config() -> Result<()> {
+    let terminal = io::stdout().is_terminal();
+    let config = Config::load()?;
+    let mut out = format!("{}\n", config::config_path()?.display());
+    out += &format!("  mask is {}\n", config.defaults.mask.name());
+    let mut vaults: Vec<(&str, Vec<String>)> = Vec::new();
+    for name in config.vault_names() {
+        vaults.push((name, config.root(name)?));
+    }
+    for (name, root) in &vaults {
+        let place = display(&describe_root(root), terminal);
+        out += &format!("  vault {} is {place}\n", display(name, terminal));
+    }
+    for (outer, root) in &vaults {
+        for (inner, nested) in &vaults {
+            // Two vaults with the same root are reported once.
+            if nested.starts_with(root) && (root != nested || outer < inner) {
+                out += &format!(
+                    "  note: unlocking {} also unlocks everything in {}\n",
+                    display(outer, terminal),
+                    display(inner, terminal)
+                );
+            }
+        }
+    }
+    if !vaults.is_empty() {
+        let python = config.keeper_python()?;
+        worker::check(python)?;
+        out += &format!("  the Keeper worker is in {}\n", python.display());
+    }
+    if manifest::exists()? {
+        let manifest = Manifest::load(None)?;
+        for uri in manifest.uris() {
+            config.check_vault(uri)?;
+        }
+        let state = match Manifest::load_allowed(None) {
+            Ok(_) => "approved",
+            Err(_) => "not approved",
+        };
+        out += &format!("{}\n  {state}\n", display(manifest.path(), terminal));
+    }
+    print(&out)
 }
 
 /// Drops a manifest's grant, which may be for older content.
@@ -539,6 +655,15 @@ fn print(text: &str) -> Result<()> {
 
 fn unexpected() -> Error {
     Error::internal("unexpected answer from the daemon")
+}
+
+/// Hours and minutes, or seconds if less than a minute.
+fn format_duration(seconds: u64) -> String {
+    match (seconds / 3600, seconds / 60 % 60) {
+        (0, 0) => format!("{seconds}s"),
+        (0, minutes) => format!("{minutes}m"),
+        (hours, minutes) => format!("{hours}h {minutes}m"),
+    }
 }
 
 /// Seconds, from a number with the unit s, m or h.

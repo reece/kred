@@ -34,6 +34,12 @@ pub enum Code {
 }
 
 impl Code {
+    /// The code as printed, such as `NOT_FOUND`.
+    pub fn name(self) -> String {
+        let json = serde_json::to_value(self).expect("a code is a string");
+        json.as_str().unwrap_or_default().to_string()
+    }
+
     pub fn exit_status(self) -> u8 {
         match self {
             Code::Internal => 1,

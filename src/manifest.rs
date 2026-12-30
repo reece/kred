@@ -229,17 +229,25 @@ pub fn deny(path: Option<&Path>) -> Result<String> {
     }
 }
 
+/// Whether the working directory or a parent has a `kred.toml`.
+pub fn exists() -> Result<bool> {
+    nearest().map(|found| found.is_some())
+}
+
 fn locate(path: Option<&Path>) -> Result<PathBuf> {
-    if let Some(path) = path {
-        return Ok(path.to_path_buf());
+    match path {
+        Some(path) => Ok(path.to_path_buf()),
+        None => nearest()?.ok_or_else(|| {
+            Error::usage(format!("no {FILE_NAME} in this directory or its parents"))
+        }),
     }
+}
+
+fn nearest() -> Result<Option<PathBuf>> {
     let here = std::env::current_dir()
         .map_err(|e| Error::usage(format!("cannot find the working directory: {e}")))?;
-    let found = here.ancestors().map(|dir| dir.join(FILE_NAME));
-    found
-        .into_iter()
-        .find(|p| p.exists())
-        .ok_or_else(|| Error::usage(format!("no {FILE_NAME} in this directory or its parents")))
+    let mut found = here.ancestors().map(|dir| dir.join(FILE_NAME));
+    Ok(found.find(|path| path.exists()))
 }
 
 fn real_path(path: &Path) -> Result<String> {

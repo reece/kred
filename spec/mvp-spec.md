@@ -357,6 +357,8 @@ Masking applies to `kred get`:
 - `--mask auto|on|off`. `auto` masks only when stdout is a TTY.
 - A masked value is always `********`, whatever its length.
 
+A `#field` value ends with a newline only on a TTY. Piped or redirected, it is exact.
+
 On a TTY, control characters and bidirectional overrides in names and values are shown escaped. Piped values are exact.
 
 ### 6.1 Prompt input
@@ -379,7 +381,7 @@ The daemon is the `kred` binary running in the background. `kred auth` starts it
 - **Directory:** created with mode 0700. If it already exists and is a symlink, has another owner, or has another mode, fail. Never repair it.
 - **Peer check:** both sides verify that the other has the same UID before sending anything (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
 - **Single instance:** the daemon holds a file lock for its lifetime. It replaces a stale socket only while holding the lock.
-- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `revoke`, `lock`, `status`, `list`, `get`, `resolve`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `kred lock`.
+- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `revoke`, `lock`, `status`, `list`, `get`, `resolve`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `kred lock`. The messages for `lock` and `status` never change, so both work across versions.
 - **Cache:** the daemon keeps record names for each unlocked vault, and values for records it has fetched. It refreshes every 5 minutes, and after each write. A refresh builds a new snapshot and swaps it in, so reads never see a partial vault.
 - **Performance target:** warm `kred get` under 0.5 s at p95.
 
@@ -522,7 +524,7 @@ Each milestone ends with passing tests and a commit.
 - Accidental access to one vault or environment while working in another, within the limit described in section 7.1.
 
 **Does not protect against:**
-- A compromised user account. Any process running as the user, including an AI agent, can use an active grant, run `kred auth` where the login resumes without a password, edit the config or approvals, or edit the audit log.
+- A compromised user account. Any process running as the user, including an AI agent, can use an active grant, run `kred auth` where the login resumes without a password, edit the config or approvals, edit the audit log, or copy the Keeper login from the keyring.
 - Root, or several people sharing one UID. Don't use `kred` on shared accounts.
 - Whatever an approved command or its children do with their environment. Same-UID processes can also read it from `/proc/<pid>/environ`.
 - Values loaded by direnv, which stay in the shell and pass to every later child. Prefer `kred run` for production.
@@ -534,14 +536,13 @@ Each milestone ends with passing tests and a commit.
 
 ### 11.2 Logging
 
-The daemon writes both logs as JSON lines in `$XDG_STATE_HOME/kred/` (directory 0700, files 0600):
-- **`audit.jsonl`, always on:** grants issued, denied, and expired; `lock`; every read and write.
-- **`debug.jsonl`, off by default:** timings and error codes. Enabled with `kred auth --debug-log`, for that daemon's lifetime.
+The daemon adds JSON lines to `$XDG_STATE_HOME/kred/audit.jsonl` (directory 0700, file 0600): grants issued, denied, dropped, and expired; `lock`; every read and write. `kred allow` and `kred deny` add their own lines. The log is always on.
 
 ```json
-{"ts":"2026-12-30T18:24:01Z","event":"get","uri":"kred://personal/Secrets/My%20API%20Credentials#password","manifest":null,"result":"ok","latency_ms":41,"backend":"keeper","client_uid":1000,"client_pid":48211}
+{"ts":"2026-12-30T18:24:01Z","event":"get","uri":"kred://personal/Secrets/My%20API%20Credentials#password","manifest":null,"result":"ok","latency_ms":41,"client_pid":48211}
 ```
 
+- `result` is `ok` or an error code. `manifest` is the manifest whose grant was used.
 - Never log values, passphrases, tokens, keys, or backend responses.
 - Rotate at 10 MB. Keep 5 files, for at most 90 days.
 - If an audit write fails, refuse writes to vaults, and allow reads with a warning.

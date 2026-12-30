@@ -4,6 +4,7 @@
 //! talks to a Python worker, which wraps Keeper Commander. See
 //! `spec/mvp-spec.md`.
 
+mod audit;
 pub mod cli;
 pub mod config;
 mod daemon;
