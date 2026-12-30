@@ -39,7 +39,7 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 - **S12.** Add to the rejected variable names: `GIT_*`, `JAVA_TOOL_OPTIONS`, `NODE_PATH`, `RUBYLIB`, `HTTPS_PROXY` and similar, `SSL_CERT_FILE` and similar, `HOME`, and `XDG_*`. Say that the list is incomplete and that approval is the real control. M1 implements the current list.
 - **E4.** Print errors as text when stderr is a terminal, and as JSON otherwise. Give the reason for AUTH_REQUIRED.
 - **E5.** Report every failing manifest entry at once. Have `cred allow` mark unmapped vaults.
-- **E6.** Tools such as `kubectl` and `ssh -i` need files. Add `cred get --out FILE`, with mode 0600 and an atomic write. State whether field output ends in a newline.
+- **E6.** Tools such as `kubectl` need files. Add `cred get --out FILE`, with mode 0600 and an atomic write. State whether field output ends in a newline.
 - **E7.** direnv reports success even when `cred env` fails, and `direnv exec` then runs the command without the variables. Document this, and test under real direnv.
 - **E8.** Accept a config file that others can read but not write. Add `cred config init`. Have `cred ls --uri` print field URIs.
 
@@ -55,7 +55,6 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 - **S13.** Repeat the canary test with the Python worker, in M4, M5, and M7. Audit `allow` and `deny`.
 - **T9.** A blocked worker can outlive `cred lock` by minutes. Add a watchdog thread, fail on throttling, and set deadlines.
 - **T10.** The terminal handoff works on Linux if the worker starts in `cred auth`'s process group, then calls `setsid()` and redirects its standard streams. Specify this, and the use of `SCM_RIGHTS`.
-- **Question.** Does the owner need SSH keys or attachments from Keeper? Spec v0.8 lists object fields but can't read them. SSH keys could be read as `keyPair.privateKey`.
 
 ## M5: create and update
 

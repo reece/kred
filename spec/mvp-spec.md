@@ -272,28 +272,26 @@ Rules:
 
 ### 4.1 Mapping from Keeper records
 
-Records of version 3 (typed) and version 2 (legacy) are supported. Other versions are not listed. Version 2 records are read-only: writing one fails with UNSUPPORTED.
+Only Keeper's current typed records (version 3) are supported. Others are not listed.
 
 | Keeper source | Base name |
 |---|---|
-| v3 `fields[]` and `custom[]` | The label if present, otherwise the type (`login`, `password`, `url`, ...) |
-| v3 record notes | `notes` |
-| v2 `secret1`, `secret2`, `link`, `notes` | `login`, `password`, `url`, `notes` |
-| v2 `custom[]` | The `name` |
+| `fields[]` and `custom[]` | The label if present, otherwise the type (`login`, `password`, `url`, ...) |
+| Record notes | `notes` |
 
 The field name comes from the base name, in this order:
 1. A base name that is already a valid field name (section 4) is used unchanged, including its case.
-2. Otherwise it is lowercased, each run of characters outside `a-z0-9` becomes `_`, and leading and trailing `_` are removed. If the result starts with a digit, `_` is added in front. If the result is empty, the type is used, or `text` for a v2 field.
-3. A `custom[]` name that equals `notes` or the name of any built-in field of the record, even an empty one, becomes `custom.<name>`. For v2, the built-in names are the four in the table.
+2. Otherwise it is lowercased, each run of characters outside `a-z0-9` becomes `_`, and leading and trailing `_` are removed. If the result starts with a digit, `_` is added in front. If the result is empty, the type is used.
+3. A `custom[]` name that equals `notes` or the name of any built-in field of the record, even an empty one, becomes `custom.<name>`.
 4. If fields still share a name, reading or writing that name fails with CONFLICT. Reading the whole record omits them and names them in a warning on stderr.
 
 Values:
 - Keeper values are arrays. No elements, or only empty strings, means the field is empty. One string becomes a string. Several strings become an array.
-- These are listed by name but can't be read or written: values that aren't strings (for example `passkey`, `host`, or `keyPair` objects), and fields of type `otp`, `oneTimeCode`, `fileRef`, `recordRef`, `addressRef`, and `cardRef`. The last group hold 2FA seeds or record IDs as strings. Reading one fails with UNSUPPORTED. Reading the whole record omits them and names them in a warning on stderr.
+- Values that aren't strings (for example `passkey` or `host` objects) are listed by name but can't be read or written. Reading one fails with UNSUPPORTED. Reading the whole record omits them and names them in a warning on stderr.
 
 Creating:
-- `cred create` makes v3 records of type `login`. `notes` goes in the record notes, and must be a single string. Fields that the type defines go in `fields[]`. All others go in `custom[]`, with the input name stored unchanged as the label.
-- An input name that starts with `custom.` is rejected. A name that the type defines but `cred` can't write, such as `oneTimeCode`, fails with UNSUPPORTED.
+- `cred create` makes records of type `login`. `notes` goes in the record notes, and must be a single string. Fields that the type defines go in `fields[]`. All others go in `custom[]`, with the input name stored unchanged as the label.
+- An input name that starts with `custom.` is rejected.
 - Any other valid, non-empty payload reads back exactly as it was given.
 
 Folders:
@@ -508,7 +506,7 @@ Each milestone ends with passing tests and a commit.
 
 - **M0 Spike (G1, G2).** Test Commander as section 2 describes. Use only a dedicated test folder, and clean it up. Record in `spec/FINDINGS.md`: APIs used, load and sync times, answers to section 13, and whether a session ends when its process exits without `logout`.
 - **M1 Core.** URI, host config, manifest, record model, Keeper field mapping.
-  - Accept: URI round-trip property tests; invalid input rejected with a position; one canonical spelling per path; a create-then-get property test over valid payloads; mapping tests from synthetic fixtures for v2 records, notes, missing labels, labels that aren't valid names, duplicate names, 2FA seeds, non-string values, and multiple values.
+  - Accept: URI round-trip property tests; invalid input rejected with a position; one canonical spelling per path; a create-then-get property test over valid payloads; mapping tests from synthetic fixtures for notes, missing labels, labels that aren't valid names, duplicate names, non-string values, and multiple values.
 - **M2 Daemon with the memory backend.** Socket, protocol, grants, cache, audit log (section 11.2).
   - Accept: tests for idle and TTL expiry, a foreign UID in each direction, a pre-existing bad socket directory, a stale socket, two simultaneous starts, a version mismatch, and access outside a grant. The canary test passes.
 - **M3 CLI on the memory backend.** The commands marked M3. Tests add records through the protocol.
