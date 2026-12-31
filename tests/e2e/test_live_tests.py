@@ -66,7 +66,7 @@ def test_they_say_what_they_could_not_clean_up(host):
     assert status == 1
     [uid] = host.keeper.load()["records"]
     name = host.keeper.record_data(uid)["title"]
-    left = f"Could not clean up. Delete this from kred-test > kred-live-tests in Keeper's app: "
+    left = "Could not clean up. Delete this from kred-test > kred-live-tests in Keeper's app: "
     assert f"{left}kred://live/_trash/{name}" in output
     # The next run stops before it writes anything.
     status, output = live_tests(host)
