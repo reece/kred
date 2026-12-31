@@ -20,6 +20,8 @@ from .errors import WorkerError
 
 REFRESH_SECONDS = 300
 TYPED_RECORD_VERSION = 3
+# Where deleted records go, inside a vault's root. Also in the daemon.
+TRASH = "_trash"
 HIDDEN_TITLES = {"Commander Service Mode Config"}
 # A root folder's path, and those of the vaults nested in it.
 Paths = list[list[str]]
@@ -70,13 +72,11 @@ class Vault:
     ) -> str:
         """Creates a login record, and any missing folders."""
         path = [*root, *folder]
-        if any(path[: len(inner)] == inner for inner in nested):
-            raise WorkerError("DENIED", "this folder belongs to another vault in the host config")
+        _check_not_nested(path, nested)
         self.sync()
         parent = self._make_folders(path)
-        for uid in self.params.subfolder_record_cache.get(parent.uid or "", ()):
-            if self._is_visible(uid) and self._data(uid).get("title") == name:
-                raise WorkerError("CONFLICT", "a record with this name already exists")
+        if self._is_taken(parent, name):
+            raise WorkerError("CONFLICT", "a record with this name already exists")
         typed = vault.TypedRecord()
         typed.load_record_data({"type": "login", **record})
         typed.title = name
@@ -104,8 +104,63 @@ class Vault:
         cached = self.params.record_cache[uid]
         if cached.get("revision", 0) != revision:
             raise WorkerError("CONFLICT", "the record was changed elsewhere")
-        data = self._data(uid) | {"fields": fields, "custom": custom}
+        self._write(uid, revision, self._data(uid) | {"fields": fields, "custom": custom})
 
+    def trash_record(self, root: list[str], nested: Paths, uid: str) -> str:
+        """Moves a record to the vault's trash, and returns the name it has there."""
+        self.sync()
+        found = (folder for folder, other in self._records(root, nested) if other == uid)
+        folder = next(found, None)
+        if folder is None:
+            raise WorkerError("NOT_FOUND", "no such record")
+        places = [f for f, uids in self.params.subfolder_record_cache.items() if uid in uids]
+        if len(places) != 1:
+            raise WorkerError("DENIED", "this record is in more than one Keeper folder")
+        source = self.params.folder_cache.get(places[0], self.params.root_folder)
+        path = [*root, TRASH, *folder]
+        _check_not_nested(path, nested)
+        _check_same_sharing(source, self._root(root))
+        target = self._make_folders(path)
+        _check_same_sharing(source, target)
+        name = _text(self._data(uid).get("title"))
+        taken = self._is_taken(target, name)
+        self._move(uid, source, target)
+        self._sync_after_write()
+        placed = self.params.subfolder_record_cache.get(target.uid, ())
+        if self.synced_at is not None and uid not in placed:
+            raise WorkerError("BACKEND", "Keeper did not move the record")
+        if not taken:
+            return name
+        name = f"{name}~{uid}"
+        try:
+            revision = self.params.record_cache[uid].get("revision", 0)
+            self._write(uid, revision, self._data(uid) | {"title": name})
+        except Exception as e:
+            message = "the record is in the trash, but has the same name as another one there"
+            raise WorkerError("BACKEND", message) from e
+        return name
+
+    def purge_record(self, root: list[str], nested: Paths, uid: str) -> None:
+        """Deletes a record permanently, for everyone it is shared with."""
+        self.sync()
+        self._check_inside(root, nested, uid)
+        if self._is_also_elsewhere(root, nested, uid):
+            raise WorkerError("DENIED", "this record is also in a folder outside the vault")
+        owner = self.params.record_owner_cache.get(uid)
+        if owner is None or not owner.owner:
+            raise WorkerError("DENIED", "only its owner can delete this record permanently")
+        rs = api.communicate(self.params, {"command": "record_update", "delete_records": [uid]})
+        # Commander's own `delete_record` ignores these.
+        for result in rs.get("delete_records") or []:
+            if result.get("status") != "success":
+                raise api.KeeperApiError(result.get("status"), "")
+        self._sync_after_write()
+        placed = any(uid in uids for uids in self.params.subfolder_record_cache.values())
+        if self.synced_at is not None and placed:
+            raise WorkerError("BACKEND", "Keeper did not delete the record")
+
+    def _write(self, uid: str, revision: int, data: dict) -> None:
+        cached = self.params.record_cache[uid]
         rq = record_pb2.RecordUpdate()
         rq.record_uid = utils.base64_url_decode(uid)
         rq.client_modified_time = utils.current_milli_time()
@@ -127,6 +182,20 @@ class Vault:
                 name = record_pb2.RecordModifyResult.Name(status.status)
                 raise api.KeeperApiError(name, "")
         self._sync_after_write()
+
+    def _move(self, uid: str, source: BaseFolderNode, target: BaseFolderNode) -> None:
+        """Follows Commander's `mv`, for folders with the same sharing, which need no new key."""
+        move = {"uid": uid, "type": "record", "cascade": False}
+        if source.type == BaseFolderNode.RootFolderType:
+            move["from_type"] = BaseFolderNode.UserFolderType
+        else:
+            move |= {"from_type": source.type, "from_uid": source.uid}
+        rq = {"command": "move", "link": False, "move": [move]}
+        api.communicate(self.params, rq | {"to_type": target.type, "to_uid": target.uid})
+
+    def _is_taken(self, folder: BaseFolderNode, name: str) -> bool:
+        uids = self.params.subfolder_record_cache.get(folder.uid or "", ())
+        return any(self._is_visible(uid) and self._data(uid).get("title") == name for uid in uids)
 
     def _refresh(self) -> None:
         if self.synced_at is None or time.monotonic() - self.synced_at > REFRESH_SECONDS:
@@ -228,6 +297,24 @@ class Vault:
         rq["data"] = utils.base64_url_encode(crypto.encrypt_aes_v1(data, folder_key))
         api.communicate(self.params, rq)
         return uid
+
+
+def _check_not_nested(path: list[str], nested: Paths) -> None:
+    if any(path[: len(inner)] == inner for inner in nested):
+        raise WorkerError("DENIED", "this folder belongs to another vault in the host config")
+
+
+def _check_same_sharing(source: BaseFolderNode, target: BaseFolderNode) -> None:
+    if _shared_folder(source) != _shared_folder(target):
+        message = "moving this record to the trash would change who it is shared with"
+        raise WorkerError("DENIED", message)
+
+
+def _shared_folder(folder: BaseFolderNode) -> str | None:
+    """The shared folder that a folder is, or is in."""
+    if folder.type == BaseFolderNode.SharedFolderType:
+        return folder.uid
+    return folder.shared_folder_uid if folder.type in _SHARED else None
 
 
 def _names_only(entries: list[dict] | None) -> list[dict]:

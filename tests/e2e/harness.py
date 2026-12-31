@@ -22,7 +22,7 @@ import fake_keeper  # noqa: E402
 
 KRED = ROOT / "target" / "debug" / "kred"
 # Prompts whose answers are shown.
-ECHOED = {"email", "[y/N]"}
+ECHOED = {"email", "[y/N]", "to confirm:"}
 SECRET = "s3cr=t \"'$x é"
 
 

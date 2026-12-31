@@ -23,7 +23,7 @@ use rustix::net::{
 };
 
 use crate::audit;
-use crate::backend::{Backend, Memory, Summary};
+use crate::backend::{Backend, Memory, Summary, TRASH};
 use crate::config::{BackendKind, Config, Place};
 use crate::keeper::KeeperRecord;
 use crate::protocol::{
@@ -36,6 +36,9 @@ use crate::{Code, Error, Result, Uri};
 
 /// How long the daemon stays with no grants and no connections.
 const LINGER: Duration = Duration::from_secs(10);
+
+/// How long a person has to confirm a purge.
+const CONFIRM: Duration = Duration::from_secs(5 * 60);
 
 const START_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -278,8 +281,18 @@ struct State {
     grants: HashMap<Key, Grant>,
     worker: Option<Worker>,
     memory: Memory,
+    /// The last purge that was asked for, until it is confirmed.
+    purge: Option<Purge>,
     /// What the current request has used so far. All but the last succeeded.
     used: Vec<audit::Subject>,
+}
+
+/// A record that a person is asked to confirm deleting.
+struct Purge {
+    token: String,
+    uri: String,
+    uid: String,
+    expires_at: Duration,
 }
 
 #[derive(Default)]
@@ -426,11 +439,16 @@ impl State {
             Op::Get { .. } | Op::Resolve { .. } => "get",
             Op::Create { .. } => "create",
             Op::Update { .. } => "update",
+            Op::Delete { .. } => "delete",
+            Op::Confirm { .. } => "confirm",
+            Op::Purge { .. } => "purge",
             Op::Worker | Op::Lock | Op::Status => unreachable!("handled by the connection"),
         };
-        if matches!(op, Op::Create { .. } | Op::Update { .. })
-            && let Err(e) = audit::check()
-        {
+        let writes = matches!(
+            op,
+            Op::Create { .. } | Op::Update { .. } | Op::Delete { .. } | Op::Purge { .. }
+        );
+        if writes && let Err(e) = audit::check() {
             let message = format!("nothing was changed, because the audit log failed: {e}");
             return Err(Error::internal(message)).into();
         }
@@ -557,7 +575,7 @@ impl State {
                 let uri = parse(&uri)?;
                 let (backend, place, reading) = self.authorize(&uri, Access::Read)?;
                 let records = backend.list(place)?;
-                let record = backend.get(place, &resolve(&uri, &records, reading)?.uid)?;
+                let record = backend.get(place, readable(resolve(&uri, &records, reading)?)?)?;
                 read(&uri, &record).map(Reply::Record)
             }
             Op::Resolve { uris } => {
@@ -572,9 +590,9 @@ impl State {
                         if !listed.contains_key(uri.vault()) {
                             listed.insert(uri.vault().to_string(), backend.list(place)?);
                         }
-                        let uid = &resolve(&uri, &listed[uri.vault()], Reading::Exact)?.uid;
+                        let uid = readable(resolve(&uri, &listed[uri.vault()], Reading::Exact)?)?;
                         if !fetched.contains_key(uid) {
-                            fetched.insert(uid.clone(), backend.get(place, uid)?);
+                            fetched.insert(uid.to_string(), backend.get(place, uid)?);
                         }
                         read(&uri, &fetched[uid])
                     };
@@ -603,6 +621,51 @@ impl State {
                 let records = backend.list(place)?;
                 let uid = &resolve(&uri, &records, reading)?.uid;
                 backend.update(place, uid, &fields, &unset)?;
+                Ok(Reply::Done)
+            }
+            Op::Delete { uri } => {
+                let uri = parse(&uri)?;
+                let (backend, place, reading) = self.authorize(&uri, Access::Write)?;
+                let records = backend.list(place)?;
+                let record = resolve(&uri, &records, reading)?;
+                if is_trash(record) {
+                    let e = Error::usage("this record is already in the trash");
+                    return Err(e.hint("use kred purge to delete it permanently"));
+                }
+                let moved = Summary {
+                    uid: record.uid.clone(),
+                    folder: [&[TRASH.to_string()], &record.folder[..]].concat(),
+                    name: backend.trash(place, &record.uid)?,
+                    record: KeeperRecord::default(),
+                };
+                Ok(Reply::Moved(uri_of(uri.vault(), &moved)))
+            }
+            Op::Confirm { uri } => {
+                let parsed = parse(&uri)?;
+                let (backend, place, reading) = self.authorize(&parsed, Access::Write)?;
+                let records = backend.list(place)?;
+                let record = resolve(&parsed, &records, reading)?;
+                let (name, uid) = (record.name.clone(), record.uid.clone());
+                let token = random_token()?;
+                self.purge = Some(Purge {
+                    token: token.clone(),
+                    uri,
+                    uid,
+                    expires_at: now() + CONFIRM,
+                });
+                Ok(Reply::Confirm { name, token })
+            }
+            Op::Purge { uri, token } => {
+                let asked = self.purge.take(); // whatever happens, it is used up
+                let parsed = parse(&uri)?;
+                let (backend, place, _) = self.authorize(&parsed, Access::Write)?;
+                let asked = asked
+                    .filter(|p| p.token == token && p.uri == uri && now() < p.expires_at)
+                    .ok_or_else(|| {
+                        Error::new(Code::Denied, "this purge was not confirmed in time")
+                            .hint("run kred purge again")
+                    })?;
+                backend.purge(place, &asked.uid)?;
                 Ok(Reply::Done)
             }
             Op::Worker | Op::Lock | Op::Status => unreachable!("handled by the connection"),
@@ -666,6 +729,27 @@ fn read(uri: &Uri, record: &KeeperRecord) -> Result<Contents> {
         }
     };
     Ok(Contents { fields, omitted })
+}
+
+fn is_trash(record: &Summary) -> bool {
+    record.folder.first().is_some_and(|name| name == TRASH)
+}
+
+/// The UID of a record whose values may be read.
+fn readable(record: &Summary) -> Result<&str> {
+    if is_trash(record) {
+        return Err(Error::new(Code::Denied, "this record is in the trash"));
+    }
+    Ok(&record.uid)
+}
+
+fn random_token() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    let flags = rustix::rand::GetRandomFlags::empty();
+    match rustix::rand::getrandom(&mut bytes, flags) {
+        Ok(16) => Ok(format!("{:032x}", u128::from_ne_bytes(bytes))),
+        _ => Err(Error::internal("cannot get random bytes")),
+    }
 }
 
 fn path_of(record: &Summary) -> Vec<String> {

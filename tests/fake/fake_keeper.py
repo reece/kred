@@ -49,6 +49,7 @@ class FakeKeeper:
                     "folders": {},
                     "shared_folders": {},
                     "placements": [],
+                    "removed": [],
                     "keychain": {},
                     "calls": [],
                 }
@@ -98,7 +99,9 @@ class FakeKeeper:
         self._save(state)
         return uid
 
-    def add_record(self, data: dict, folder: str | None = None, version: int = 3) -> str:
+    def add_record(
+        self, data: dict, folder: str | None = None, version: int = 3, owner: bool = True
+    ) -> str:
         state = self.load()
         uid, key = utils.generate_uid(), os.urandom(32)
         encrypt = crypto.encrypt_aes_v2 if version >= 3 else crypto.encrypt_aes_v1
@@ -109,6 +112,7 @@ class FakeKeeper:
             encrypt(json.dumps(data).encode(), key),
             version,
         )
+        state["records"][uid]["owner"] = owner
         state["placements"].append([folder, uid, state["revision"]])
         self._save(state)
         return uid
@@ -157,6 +161,7 @@ class FakeKeeper:
             "data": b64(data),
             "version": version,
             "revision": state["revision"],
+            "owner": state["records"].get(uid, {}).get("owner", True),
         }
 
     # Protocol
@@ -311,11 +316,30 @@ class FakeKeeper:
                 )
                 rs.recordMetaData.add(
                     recordUid=uid_bytes(uid),
-                    owner=True,
+                    owner=record["owner"],
                     recordKey=unb64(record["key"]),
                     recordKeyType=record_pb2.ENCRYPTED_BY_DATA_KEY_GCM,
                     canShare=True,
                     canEdit=True,
+                )
+        for folder, uid, revision in state["removed"]:
+            if revision <= since:
+                continue
+            if uid not in state["records"]:
+                rs.removedRecords.append(uid_bytes(uid))
+            if folder in state["shared_folders"]:
+                rs.removedSharedFolderFolderRecords.add(
+                    sharedFolderUid=uid_bytes(folder), recordUid=uid_bytes(uid)
+                )
+            elif folder and state["folders"][folder]["shared_folder"]:
+                rs.removedSharedFolderFolderRecords.add(
+                    sharedFolderUid=uid_bytes(state["folders"][folder]["shared_folder"]),
+                    folderUid=uid_bytes(folder),
+                    recordUid=uid_bytes(uid),
+                )
+            else:
+                rs.removedUserFolderRecords.add(
+                    folderUid=uid_bytes(folder) if folder else b"", recordUid=uid_bytes(uid)
                 )
         for folder, uid, revision in state["placements"]:
             if revision <= since:
@@ -367,7 +391,42 @@ class FakeKeeper:
 
     def _vault_execute_v2_command(self, state, body):
         rq = json.loads(body)
-        assert rq["command"] == "folder_add", rq["command"]
+        rs = getattr(self, "_command_" + rq["command"])(state, rq)
+        return json.dumps({"result": "success", "revision": state["revision"], **rs}).encode()
+
+    def _command_move(self, state, rq):
+        [move] = rq["move"]
+        assert not rq["link"] and "transition_keys" not in rq
+        kinds = {None: "user_folder"}
+        kinds |= dict.fromkeys(state["shared_folders"], "shared_folder")
+        for uid, folder in state["folders"].items():
+            kinds[uid] = "shared_folder_folder" if folder["shared_folder"] else "user_folder"
+        source, target = move.get("from_uid"), rq.get("to_uid")
+        assert (kinds[source], kinds[target]) == (move["from_type"], rq["to_type"])
+        self._remove(state, source, move["uid"])
+        state["placements"].append([target, move["uid"], state["revision"]])
+        return {}
+
+    def _command_record_update(self, state, rq):
+        [uid] = rq["delete_records"]
+        status = state.get("purge_status", "success")
+        if status == "success":
+            for folder, other, _ in list(state["placements"]):
+                if other == uid:
+                    self._remove(state, folder, uid)
+            del state["records"][uid]
+        # The command as a whole succeeds even if a record is refused.
+        return {"delete_records": [{"record_uid": uid, "status": status}]}
+
+    @staticmethod
+    def _remove(state, folder, uid) -> None:
+        kept = [p for p in state["placements"] if p[:2] != [folder, uid]]
+        assert len(kept) == len(state["placements"]) - 1
+        state["revision"] += 1
+        state["placements"] = kept
+        state["removed"].append([folder, uid, state["revision"]])
+
+    def _command_folder_add(self, state, rq):
         self._put_folder(
             state,
             rq["folder_uid"],
@@ -376,7 +435,7 @@ class FakeKeeper:
             utils.base64_url_decode(rq["data"]),
             rq.get("shared_folder_uid"),
         )
-        return json.dumps({"result": "success", "revision": state["revision"]}).encode()
+        return {}
 
 
 class FakeKeychain(keyring.backend.KeyringBackend):

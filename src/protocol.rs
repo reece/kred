@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use crate::record::Fields;
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 const MAX_MESSAGE: u32 = 256 << 20;
 
@@ -59,6 +59,19 @@ pub enum Op {
         fields: Fields,
         unset: Vec<String>,
     },
+    /// Moves a record to the trash.
+    Delete {
+        uri: String,
+    },
+    /// Finds a record to purge, for the person to confirm.
+    Confirm {
+        uri: String,
+    },
+    /// Deletes the record that `token` was given for.
+    Purge {
+        uri: String,
+        token: String,
+    },
 }
 
 /// What a grant covers.
@@ -82,6 +95,13 @@ pub enum Reply {
     /// One for each URI, in order.
     Resolved(Vec<Contents>),
     Status(Status),
+    /// The record's canonical URI in the trash.
+    Moved(String),
+    Confirm {
+        name: String,
+        /// Allows one purge of this record.
+        token: String,
+    },
 }
 
 /// What a URI gives: every field of a record, or only the one it names.
