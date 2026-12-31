@@ -49,7 +49,7 @@ def test_config_check(host):
         f"{host.config}\n"
         "  mask is auto\n"
         "  vault My/all is all of Keeper\n"
-        "  vault test is Keeper folder cred-test\n"
+        "  vault test is Keeper folder kred-test\n"
         "  note: records in test are not also in My/all\n"
         f"  the Keeper worker is in {host.dir}/python\n"
     )

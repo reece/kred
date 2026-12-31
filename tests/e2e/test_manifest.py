@@ -70,7 +70,7 @@ def test_run_and_env(project):
         "  APP_ID = kred://test/Work/Acme%20API#app_id",
         "  APP_SECRET = kred://test/Work/Acme%20API#secret",
         "  DB_* = every field of kred://test/db",
-        "  vault test is Keeper folder cred-test",
+        "  vault test is Keeper folder kred-test",
     ]
     status, error = project.error("run", "--", "true")
     assert (status, error["hint"]) == (81, "run kred auth")

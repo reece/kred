@@ -45,7 +45,7 @@ class Host:
         self.config.parent.mkdir(parents=True)
         self.config.write_text(
             f'[backends.keeper]\npython = "{python}"\n'
-            '[vaults.test]\nbackend = "keeper"\nroot = "cred-test"\n'
+            '[vaults.test]\nbackend = "keeper"\nroot = "kred-test"\n'
             '[vaults."My/all"]\nbackend = "keeper"\nroot = ""\n'
         )
         self.config.chmod(0o600)

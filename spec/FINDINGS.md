@@ -41,7 +41,7 @@ Checked by running Commander 18.2.2's own code against a stand-in for Keeper's s
 
 ## From the first live login
 
-On 2026-12-30 the owner ran the README's steps with a real Keeper account: `kred auth`, then `create` and `get` in the `cred-test` folder. All of them worked, and the owner confirmed that the record is in Keeper.
+On 2026-12-30 the owner ran the README's steps with a real Keeper account: `kred auth`, then `create` and `get` in the test folder. All of them worked, and the owner confirmed that the record is in Keeper.
 
 On the same day, the owner ran `kred auth` again and then `keeper whoami`:
 

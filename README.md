@@ -11,7 +11,7 @@ tested only against a stand-in for Keeper's server. Linux only.
 
 You need Rust, [`uv`](https://docs.astral.sh/uv/), [`just`](https://just.systems),
 and an unlocked desktop keyring. Everything here stays in one Keeper folder,
-`cred-test`, which the first `create` makes.
+`kred-test`, which the first `create` makes.
 
 ```sh
 just install
@@ -23,7 +23,7 @@ python = "$PWD/keeper-worker/.venv/bin/python"
 
 [vaults.test]
 backend = "keeper"
-root = "cred-test"
+root = "kred-test"
 EOF
 
 kred auth --vault test                      # asks for your Keeper login
