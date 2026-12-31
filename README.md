@@ -33,7 +33,7 @@ To upgrade, run `kred lock`, then `uv tool upgrade kred`.
 The Python package contains the `kred` command and its Keeper worker, which is a
 Python program. `kred` runs the worker with the Python installed beside it. The
 crate, `cargo install kred`, has only the command. To use Keeper with it, install
-the Python package in any virtual environment, and give that environment's Python
+the Python package in a virtual environment (Python 3.13 or later), and give that environment's Python
 by its absolute path in the config:
 
 ```toml

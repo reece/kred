@@ -136,7 +136,7 @@ Out of scope:
   3. create, update, move, and delete records in a dedicated test folder.
 - **G2 (HUMAN GATE, M0).** Using the `keeper` CLI and the worker on the same machine must not invalidate either login.
 - **G3 (HUMAN GATE, after M4). First release.** The owner uses `kred` daily before work continues. The order of later milestones may change here.
-- Toolchain: Rust 1.88 or later. The Keeper worker needs Python 3.10 or later and `keepercommander`, installed from a hash-pinned lockfile in a checkout. The PyPI package pins only the version of `keepercommander`.
+- Toolchain: Rust 1.88 or later. The Keeper worker needs Python 3.13 or later and `keepercommander`, installed from a hash-pinned lockfile in a checkout. The PyPI package pins only the version of `keepercommander`.
 
 If G1 or G2 fails, stop and report. Do not change the backend without a revised spec.
 
