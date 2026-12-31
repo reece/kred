@@ -3,11 +3,12 @@
 A command line and daemon that resolve `kred://` URIs to credentials in Keeper
 and, later, other vaults.
 
-**Status: prototype.** It reads and writes records in a personal Keeper vault.
-Login, `create` and `get` have worked with a real Keeper account. The rest is
-tested only against a stand-in for Keeper's server. Linux only.
+**Status: early.** It reads and writes records in a personal Keeper vault.
+[spec/FINDINGS.md](spec/FINDINGS.md) lists what has worked with a real Keeper
+account. The rest is tested only against a stand-in for Keeper's server. Linux
+only.
 
-## Try it
+## Install
 
 You need Rust, [`uv`](https://docs.astral.sh/uv/), [`just`](https://just.systems),
 and an unlocked desktop keyring. Everything here stays in one Keeper folder,
@@ -19,7 +20,7 @@ just install
 mkdir -p ~/.config/kred
 (umask 077; cat > ~/.config/kred/config.toml) <<EOF
 [backends.keeper]
-python = "$PWD/keeper-worker/.venv/bin/python"
+python = "$HOME/.local/share/kred/keeper-worker/.venv/bin/python"
 
 [vaults.test]
 backend = "keeper"
@@ -30,6 +31,10 @@ kred auth --vault test                      # asks for your Keeper login
 kred create kred://test/hello --prompt      # type key=value lines, then an empty line
 kred get --mask=off kred://test/hello
 ```
+
+`just install` copies the Keeper worker to `~/.local/share/kred/keeper-worker`, so
+later changes in the checkout don't affect it. To upgrade, run `kred lock`, update
+the checkout, and run `just install` again.
 
 `kred auth` logs in as a new Keeper device, so Keeper may ask you to approve it.
 The login is separate from the `keeper` command's.

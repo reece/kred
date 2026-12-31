@@ -123,3 +123,11 @@
 | `purge` is refused unless you own the record, and its result is checked. | It deletes the record for everyone, and Commander reports a refusal as a success (T13). |
 | The daemon gives a single-use token for each purge, and purges only the record it was given for. | The question to the person can't be skipped by accident, or answered for another record (S10). A program running as the user can still ask for a token. |
 | `ls` lists the trash. | Otherwise nothing shows what can be purged. |
+
+## Made by Claude for the first release
+
+| Decision | Reason |
+|---|---|
+| `just install` copies the Keeper worker out of the checkout, and the build tool is pinned. | Otherwise any change in the checkout, such as switching branches, changes the code that handles credentials (S11). |
+| There is no `user` or `server` setting for Keeper. | Keeper's keychain entry keeps the email after the first login, and Commander follows Keeper's redirect to another region (T5). |
+| `kred` doesn't offer to turn on persistent login, and has no lock around login. | The setting belongs to the owner's account. A login is reused while its worker runs, so two at once are rare (T5). |

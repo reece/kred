@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 import time
 
 from harness import wait_for
@@ -68,6 +69,18 @@ def test_config_check(host):
     assert host.error("config", "check")[0] == 88
     host.config.write_text("[nope]\n")
     assert host.error("config", "check")[0] == 64
+
+
+def test_the_worker_imports_nothing_from_the_working_directory(host):
+    planted = host.dir / "planted"
+    for name in ["json.py", "keepercommander.py", "kred_keeper_worker.py"]:
+        (host.cwd / name).write_text(f"open({str(planted)!r}, 'w')\n")
+    host.env["PYTHONPATH"] = str(host.cwd)
+    host.config.write_text(
+        host.config.read_text().replace(str(host.dir / "python"), sys.executable)
+    )
+    assert f"the Keeper worker is in {sys.executable}" in host.ok("config", "check")
+    assert not planted.exists()
 
 
 def test_every_use_is_in_the_audit_log(host):

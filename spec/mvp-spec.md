@@ -488,7 +488,7 @@ tests/                  # end-to-end tests, and a stand-in for Keeper's server
 
 The Python bindings (M9) become a `python` feature of the same crate.
 
-Install the worker with `uv sync --locked` in `keeper-worker/`, then set `[backends.keeper] python`.
+Install `kred` and the worker with `just install`, then set `[backends.keeper] python`.
 
 ## 10. Milestones
 
