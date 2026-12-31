@@ -115,6 +115,17 @@ def test_nothing_outside_the_root_is_reachable(host):
     assert host.error(*create, stdin='{"a":"b"}')[0] == 82
 
 
+def test_two_records_with_one_name_are_ambiguous(host):
+    folder = host.keeper.add_folder("kred-test")
+    twin = {"type": "login", "title": "twin", "fields": [], "custom": []}
+    uris = {f"kred://test/~{host.keeper.add_record(twin, folder)}" for _ in range(2)}
+    host.auth()
+    status, error = host.error("get", "kred://test/twin")
+    assert (status, error["code"], set(error["candidates"])) == (84, "AMBIGUOUS", uris)
+    for uri in uris:
+        host.ok("get", uri)
+
+
 def test_records_made_in_keeper(host):
     folder = host.keeper.add_folder("kred-test")
     uid = host.keeper.add_record(
