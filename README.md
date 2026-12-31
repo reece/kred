@@ -127,4 +127,11 @@ just            # list recipes
 just devready   # create .venvs and install git hooks
 just cqa        # lockfile, lint and format checks
 just test       # Rust, worker and end-to-end tests
+just test-live  # tests against your real Keeper account
 ```
+
+Only `just test-live` connects to Keeper, and CI never runs it. It needs the login
+that `kred auth` saved, and persistent login turned on in Keeper, because it never
+asks for a password. It logs in once, and makes one record in `kred-test`, in the
+folder `kred-live-tests`. It then purges that record. The folder stays. It has its
+own daemon, so it doesn't lock a `kred` that you are using.

@@ -47,6 +47,12 @@ test-e2e:
     cargo build --locked
     uv run --locked --project keeper-worker pytest tests/e2e
 
+# Tests against your real Keeper account. They change only the folder kred-test > kred-live-tests
+[group('live')]
+test-live:
+    cargo build --locked
+    KRED_LIVE=1 uv run --locked --project keeper-worker pytest -x -v tests/live
+
 # Check packaging of the crate
 [group('build')]
 build:
