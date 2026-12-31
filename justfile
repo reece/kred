@@ -5,11 +5,12 @@
 default:
     @{{ just_executable() }} --list
 
-# Install the kred command, and the Keeper worker in keeper-worker/.venv
+# Install the kred command, and the Keeper worker in ~/.local/share/kred/keeper-worker
 [group('setup')]
 install:
     cargo install --locked --path .
-    uv sync --locked --no-dev --project keeper-worker
+    # Without --reinstall-package, uv keeps an old copy when only the code has changed.
+    UV_PROJECT_ENVIRONMENT="{{ data_directory() }}/kred/keeper-worker/.venv" uv sync --locked --no-dev --no-editable --reinstall-package kred-keeper-worker --project keeper-worker
 
 # Create both .venvs and install the git hooks
 [group('setup')]
