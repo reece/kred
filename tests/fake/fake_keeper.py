@@ -255,6 +255,7 @@ class FakeKeeper:
         if device["data_key"]:
             return {"error": "device_data_key_exists", "message": "exists"}
         device["data_key"] = b64(rq.encryptedDeviceDataKey)
+        return None
 
     def _login_account_summary(self, state, body):
         rs = AccountSummary_pb2.AccountSummaryElements()

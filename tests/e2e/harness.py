@@ -10,7 +10,9 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).parents[1] / name) for name in ("", "fake")]
 
 import fake_keeper  # noqa: E402
-from kred_cli import KRED, ROOT, Cli  # noqa: E402, F401
+from kred_cli import KRED, ROOT, Cli  # noqa: E402
+
+__all__ = ["KRED", "SECRET", "Host", "fake_keeper", "wait_for"]
 
 SECRET = "s3cr=t \"'$x é"
 
