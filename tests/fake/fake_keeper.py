@@ -382,7 +382,9 @@ class FakeKeeper:
             uid = utils.base64_url_encode(r.record_uid)
             record = state["records"][uid]
             status = record_pb2.RS_OUT_OF_SYNC
-            if r.revision == record["revision"]:
+            if state.get("refuses_updates"):
+                status = record_pb2.RS_ACCESS_DENIED
+            elif r.revision == record["revision"]:
                 self._put_record(state, uid, unb64(record["key"]), r.data, record["version"])
                 status = record_pb2.RS_SUCCESS
             rs.records.add(record_uid=r.record_uid, status=status)

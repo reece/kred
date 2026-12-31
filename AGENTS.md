@@ -34,7 +34,7 @@ Documentation describes the system as it is now. Don't compare it with an earlie
 ## Changes and tests
 
 - Every change to behavior comes with a test or an update to one: Rust unit tests beside the code, pytest in `keeper-worker/tests/` for the worker, and pytest in `tests/e2e/` for the whole command line. Before committing, run `just cqa` and `just test`, and confirm they pass.
-- Tests never connect to Keeper. They use the stand-in in `tests/fake/`. Say in the pull request what still needs a live check.
+- Tests use the stand-in in `tests/fake/`, and never connect to Keeper. The exception is `tests/live/`: run `just test-live` only when the person asks for it, never add it to CI, and keep it to one login, one record and its own folder. Say in the pull request what still needs a live check.
 - Keep changes small and focused (under about 400 changed lines where you can). Don't reformat, rename or move files unless that is the task.
 - Open text files with explicit UTF-8. Use LF line endings. In new Markdown files, write each paragraph and list item as one line.
 

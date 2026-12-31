@@ -97,6 +97,17 @@ def test_errors_have_their_own_exit_status(host):
     assert host.error("get", "kred://test/r#b")[0] == 80
 
 
+def test_update_takes_one_field_or_the_whole_record(host):
+    host.auth()
+    host.ok("create", "kred://test/r", "--from-json", "-", stdin='{"alpha":"beta","foo":"bar"}')
+    for change, result in [
+        ('{"alpha":"gamma"}', '{"alpha":"gamma","foo":"bar"}'),
+        ('{"alpha":"gamma","foo":"silly"}', '{"alpha":"gamma","foo":"silly"}'),
+    ]:
+        assert host.ok("update", "kred://test/r", "--from-json", "-", stdin=change) == ""
+        assert host.ok("get", "kred://test/r") == result + "\n"
+
+
 def test_nothing_outside_the_root_is_reachable(host):
     outside = host.keeper.add_record(
         {"type": "login", "title": "private", "fields": [], "custom": []}
