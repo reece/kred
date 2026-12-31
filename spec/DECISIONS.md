@@ -103,3 +103,5 @@
 |---|---|
 | The first release supports only Linux. | The owner uses Linux. macOS needs another socket path and clock, and a test of the login. |
 | The Keeper worker keeps every vault's values in memory while any vault is unlocked. | It has one copy of the whole Keeper account. The daemon still refuses requests for a locked vault (S4). |
+| `kred auth` syncs, and there is no separate `sync` operation in the protocol. | Nothing else needs it (T8). |
+| Tests don't have a backend that injects errors. | The stand-in for Keeper's server already covers its failures (T8). |

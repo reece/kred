@@ -11,8 +11,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
+use crate::backend::{Backend, Summary};
 use crate::keeper::KeeperRecord;
 use crate::protocol::{receive, send};
+use crate::record::Fields;
 use crate::{Code, Error, Result};
 
 /// Longer than any single request should take, including a full sync.
@@ -30,16 +32,6 @@ const ENVIRONMENT: [&str; 6] = [
 
 /// A worker that has logged in to Keeper.
 pub struct Worker(UnixStream);
-
-/// A record's place and field names, without values.
-#[derive(Deserialize)]
-pub struct Summary {
-    pub uid: String,
-    pub folder: Vec<String>,
-    pub name: String,
-    #[serde(flatten)]
-    pub record: KeeperRecord,
-}
 
 #[derive(Deserialize)]
 struct Fetched {
@@ -129,78 +121,6 @@ impl Worker {
         )
     }
 
-    /// Fetches changes made elsewhere since the last sync.
-    pub fn sync(&self) -> Result<()> {
-        self.call(json!({"op": "sync"}))
-    }
-
-    pub fn list(&self, root: &[String]) -> Result<Vec<Summary>> {
-        self.call(json!({"op": "list", "root": root}))
-    }
-
-    pub fn get(&self, root: &[String], uid: &str) -> Result<KeeperRecord> {
-        let request = json!({"op": "get", "root": root, "uid": uid});
-        self.call::<Fetched>(request).map(|f| f.record)
-    }
-
-    pub fn create(
-        &self,
-        root: &[String],
-        folder: &[String],
-        name: &str,
-        record: &KeeperRecord,
-    ) -> Result<()> {
-        #[derive(Serialize)]
-        struct Create<'a> {
-            op: &'static str,
-            root: &'a [String],
-            folder: &'a [String],
-            name: &'a str,
-            record: &'a KeeperRecord,
-        }
-        self.call::<String>(Create {
-            op: "create",
-            root,
-            folder,
-            name,
-            record,
-        })
-        .map(drop)
-    }
-
-    /// Reads the record from Keeper, lets `edit` change it, and writes it back
-    /// only if nobody else changed it in between.
-    pub fn update(
-        &self,
-        root: &[String],
-        uid: &str,
-        edit: impl FnOnce(&mut KeeperRecord) -> Result<()>,
-    ) -> Result<()> {
-        #[derive(Serialize)]
-        struct Update<'a> {
-            op: &'static str,
-            root: &'a [String],
-            uid: &'a str,
-            revision: i64,
-            fields: &'a [Map<String, Json>],
-            custom: &'a [Map<String, Json>],
-        }
-        let request = json!({"op": "get", "root": root, "uid": uid, "fresh": true});
-        let Fetched {
-            revision,
-            mut record,
-        } = self.call(request)?;
-        edit(&mut record)?;
-        self.call::<()>(Update {
-            op: "update",
-            root,
-            uid,
-            revision,
-            fields: &record.fields,
-            custom: &record.custom,
-        })
-    }
-
     fn call<T: DeserializeOwned>(&self, request: impl Serialize) -> Result<T> {
         let answer = send(&self.0, &request).and_then(|()| receive::<Answer<T>>(&self.0));
         match answer {
@@ -215,5 +135,73 @@ impl Worker {
                 )
             }
         }
+    }
+}
+
+impl Backend for Worker {
+    fn sync(&self) -> Result<()> {
+        self.call(json!({"op": "sync"}))
+    }
+
+    fn list(&self, root: &[String]) -> Result<Vec<Summary>> {
+        self.call(json!({"op": "list", "root": root}))
+    }
+
+    fn get(&self, root: &[String], uid: &str) -> Result<KeeperRecord> {
+        let request = json!({"op": "get", "root": root, "uid": uid});
+        self.call::<Fetched>(request).map(|f| f.record)
+    }
+
+    fn create(
+        &self,
+        root: &[String],
+        folder: &[String],
+        name: &str,
+        record: KeeperRecord,
+    ) -> Result<()> {
+        #[derive(Serialize)]
+        struct Create<'a> {
+            op: &'static str,
+            root: &'a [String],
+            folder: &'a [String],
+            name: &'a str,
+            record: &'a KeeperRecord,
+        }
+        self.call::<String>(Create {
+            op: "create",
+            root,
+            folder,
+            name,
+            record: &record,
+        })
+        .map(drop)
+    }
+
+    /// Reads the record from Keeper, changes it, and writes it back only if
+    /// nobody else changed it in between.
+    fn update(&self, root: &[String], uid: &str, fields: &Fields, unset: &[String]) -> Result<()> {
+        #[derive(Serialize)]
+        struct Update<'a> {
+            op: &'static str,
+            root: &'a [String],
+            uid: &'a str,
+            revision: i64,
+            fields: &'a [Map<String, Json>],
+            custom: &'a [Map<String, Json>],
+        }
+        let request = json!({"op": "get", "root": root, "uid": uid, "fresh": true});
+        let Fetched {
+            revision,
+            mut record,
+        } = self.call(request)?;
+        record.update(fields, unset)?;
+        self.call::<()>(Update {
+            op: "update",
+            root,
+            uid,
+            revision,
+            fields: &record.fields,
+            custom: &record.custom,
+        })
     }
 }

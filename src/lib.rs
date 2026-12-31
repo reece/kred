@@ -5,6 +5,7 @@
 //! `spec/mvp-spec.md`.
 
 mod audit;
+mod backend;
 pub mod cli;
 pub mod config;
 mod daemon;

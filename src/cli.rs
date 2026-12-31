@@ -14,7 +14,7 @@ use secrecy::ExposeSecret;
 use zeroize::Zeroizing;
 
 use crate::audit;
-use crate::config::{self, Config, Mask};
+use crate::config::{self, BackendKind, Config, Mask, Place};
 use crate::daemon::{self, Client};
 use crate::manifest::{self, Manifest, Shell, Variables, quote_sh};
 use crate::protocol::{Contents, Op, Reply, Scope};
@@ -262,7 +262,7 @@ fn execute(command: Command, core_limit: Rlimit) -> Result<()> {
 fn auth(vaults: &[String], manifest: Option<&Path>, idle_secs: u64, ttl_secs: u64) -> Result<()> {
     let config = Config::load()?;
     for vault in vaults {
-        config.root(vault)?;
+        config.place(vault)?;
     }
     let mut scopes: Vec<(Scope, String)> = Vec::new();
     for vault in vaults {
@@ -275,7 +275,7 @@ fn auth(vaults: &[String], manifest: Option<&Path>, idle_secs: u64, ttl_secs: u6
         })?;
         let mut records: Vec<String> = Vec::new();
         for uri in manifest.uris() {
-            config.root(uri.vault())?;
+            config.place(uri.vault())?;
             records.push(uri.record().to_string());
         }
         let path = manifest.path().to_string();
@@ -318,8 +318,8 @@ fn allow(file: Option<&Path>) -> Result<()> {
     }
     let vaults: BTreeSet<&str> = manifest.uris().map(Uri::vault).collect();
     for vault in vaults {
-        let place = match config.root(vault) {
-            Ok(root) => describe_root(&root),
+        let place = match config.place(vault) {
+            Ok(place) => describe_place(&place),
             Err(_) => "not in the host config".to_string(),
         };
         text += &format!(
@@ -353,11 +353,11 @@ fn log_approval(event: &str, path: &str) {
     }
 }
 
-fn describe_root(root: &[String]) -> String {
-    if root.is_empty() {
-        "all of Keeper".to_string()
-    } else {
-        format!("Keeper folder {}", root.join(" > "))
+fn describe_place(place: &Place) -> String {
+    match place.backend {
+        BackendKind::Memory => "in memory, until the daemon exits".to_string(),
+        BackendKind::Keeper if place.root.is_empty() => "all of Keeper".to_string(),
+        BackendKind::Keeper => format!("Keeper folder {}", place.root.join(" > ")),
     }
 }
 
@@ -404,18 +404,21 @@ fn check_config() -> Result<()> {
     let config = Config::load()?;
     let mut out = format!("{}\n", config::config_path()?.display());
     out += &format!("  mask is {}\n", config.defaults.mask.name());
-    let mut vaults: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut vaults: Vec<(&str, Place)> = Vec::new();
     for name in config.vault_names() {
-        vaults.push((name, config.root(name)?));
+        vaults.push((name, config.place(name)?));
     }
-    for (name, root) in &vaults {
-        let place = display(&describe_root(root), terminal);
+    for (name, place) in &vaults {
+        let place = display(&describe_place(place), terminal);
         out += &format!("  vault {} is {place}\n", display(name, terminal));
     }
-    for (outer, root) in &vaults {
+    for (outer, place) in &vaults {
         for (inner, nested) in &vaults {
             // Two vaults with the same root are reported once.
-            if nested.starts_with(root) && (root != nested || outer < inner) {
+            if nested.backend == place.backend
+                && nested.root.starts_with(&place.root)
+                && (place != nested || outer < inner)
+            {
                 out += &format!(
                     "  note: unlocking {} also unlocks everything in {}\n",
                     display(outer, terminal),
@@ -424,7 +427,7 @@ fn check_config() -> Result<()> {
             }
         }
     }
-    if !vaults.is_empty() {
+    if vaults.iter().any(|(_, p)| p.backend == BackendKind::Keeper) {
         let python = config.keeper_python()?;
         worker::check(python)?;
         out += &format!("  the Keeper worker is in {}\n", python.display());
@@ -509,14 +512,19 @@ fn call(uri: &str, op: Op) -> Result<Reply> {
 fn list_vaults(as_uris: bool) -> Result<()> {
     let config = Config::load()?;
     let terminal = io::stdout().is_terminal();
-    let lines = config.vault_names().map(|name| {
-        if as_uris {
+    let mut out = String::new();
+    for name in config.vault_names() {
+        let backend = match config.place(name)?.backend {
+            BackendKind::Keeper => "keeper",
+            BackendKind::Memory => "ephemeral",
+        };
+        out += &if as_uris {
             format!("kred://{}\n", encode_name(name))
         } else {
-            format!("{} (keeper)\n", display(name, terminal))
-        }
-    });
-    print(&lines.collect::<String>())
+            format!("{} ({backend})\n", display(name, terminal))
+        };
+    }
+    print(&out)
 }
 
 fn list_records(uri: &str, as_uris: bool) -> Result<()> {

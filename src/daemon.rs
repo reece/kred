@@ -23,14 +23,15 @@ use rustix::net::{
 };
 
 use crate::audit;
-use crate::config::Config;
+use crate::backend::{Backend, Memory, Summary};
+use crate::config::{BackendKind, Config, Place};
 use crate::keeper::KeeperRecord;
 use crate::protocol::{
     Answer, Contents, GrantStatus, Listed, Op, Reply, Request, Response, Scope, Status, VERSION,
     receive, send,
 };
 use crate::uri::Target;
-use crate::worker::{Summary, Worker};
+use crate::worker::Worker;
 use crate::{Code, Error, Result, Uri};
 
 /// How long the daemon stays with no grants and no connections.
@@ -200,8 +201,8 @@ fn check_peer(stream: &UnixStream) -> io::Result<i32> {
 
 /// Permission to use part of some vaults for a limited time.
 struct Grant {
-    /// The root folder of each vault.
-    roots: BTreeMap<String, Vec<String>>,
+    /// Where each vault is.
+    places: BTreeMap<String, Place>,
     /// The canonical URIs of the only records it covers, to read. `None`
     /// covers whole vaults, to read and write.
     records: Option<HashSet<String>>,
@@ -215,9 +216,14 @@ impl Grant {
         now < self.expires_at && now < self.used_at + self.idle
     }
 
+    fn needs_worker(&self) -> bool {
+        let mut places = self.places.values();
+        places.any(|p| p.backend == BackendKind::Keeper)
+    }
+
     fn covers(&self, uri: &Uri, access: Access) -> bool {
         match &self.records {
-            None => self.roots.contains_key(uri.vault()),
+            None => self.places.contains_key(uri.vault()),
             Some(records) => access == Access::Read && records.contains(&uri.record().to_string()),
         }
     }
@@ -271,6 +277,7 @@ fn now() -> Duration {
 struct State {
     grants: HashMap<Key, Grant>,
     worker: Option<Worker>,
+    memory: Memory,
     /// What the current request has used so far. All but the last succeeded.
     used: Vec<audit::Subject>,
 }
@@ -357,14 +364,17 @@ impl Daemon {
                 }
                 current
             });
-            if !state.grants.is_empty() || self.connections.load(Ordering::SeqCst) > 0 {
+            if self.connections.load(Ordering::SeqCst) > 0 {
                 unused_since = now;
-            } else {
-                // The worker exits when its socket closes.
-                state.worker = None;
-                if now - unused_since > LINGER {
-                    std::process::exit(0);
-                }
+                continue;
+            }
+            if !state.grants.values().any(Grant::needs_worker) {
+                state.worker = None; // it exits when its socket closes
+            }
+            if !state.grants.is_empty() {
+                unused_since = now;
+            } else if now - unused_since > LINGER {
+                std::process::exit(0);
             }
         }
     }
@@ -470,9 +480,8 @@ impl State {
                 return e;
             }
             // From the worker, not from `locked`: the Keeper session is over,
-            // so every grant is.
-            self.worker = None;
-            self.grants.clear();
+            // so every grant that needs it is.
+            self.drop_worker();
             e.hint("run kred auth again")
         })
     }
@@ -492,36 +501,37 @@ impl State {
                 let config = Config::load()?;
                 // A vault whose root has changed must be unlocked again.
                 self.grants.retain(|_, grant| {
-                    let mut roots = grant.roots.iter();
-                    roots.all(|(vault, root)| config.root(vault).is_ok_and(|r| r == *root))
+                    let mut places = grant.places.iter();
+                    places.all(|(vault, place)| config.place(vault).is_ok_and(|p| p == *place))
                 });
-                let mut roots = BTreeMap::new();
+                let mut places = BTreeMap::new();
                 let records = match scope {
                     Scope::Vault(vault) => {
-                        roots.insert(vault.clone(), config.root(&vault)?);
+                        places.insert(vault.clone(), config.place(&vault)?);
                         None
                     }
                     Scope::Manifest { records, .. } => {
                         for uri in &records {
                             let vault = parse(uri)?.vault().to_string();
-                            let root = config.root(&vault)?;
-                            roots.insert(vault, root);
+                            let place = config.place(&vault)?;
+                            places.insert(vault, place);
                         }
                         Some(records.into_iter().collect())
                     }
                 };
-                match &self.worker {
-                    // So that `kred auth` always gives the current values.
-                    Some(worker) if worker.is_alive() => worker.sync()?,
-                    _ => {
-                        self.worker = None;
-                        self.grants.clear();
-                        return Ok(Reply::NeedWorker);
+                if places.values().any(|p| p.backend == BackendKind::Keeper) {
+                    match &self.worker {
+                        // So that `kred auth` always gives the current values.
+                        Some(worker) if worker.is_alive() => worker.sync()?,
+                        _ => {
+                            self.drop_worker();
+                            return Ok(Reply::NeedWorker);
+                        }
                     }
                 }
                 let now = now();
                 let grant = Grant {
-                    roots,
+                    places,
                     records,
                     idle: Duration::from_secs(idle_secs),
                     used_at: now,
@@ -539,15 +549,15 @@ impl State {
             }
             Op::List { uri } => {
                 let uri = parse(&uri)?;
-                let (worker, root, reading) = self.authorize(&uri, Access::Read)?;
-                let records = worker.list(root)?;
+                let (backend, root, reading) = self.authorize(&uri, Access::Read)?;
+                let records = backend.list(root)?;
                 list(&uri, &records, reading).map(Reply::Records)
             }
             Op::Get { uri } => {
                 let uri = parse(&uri)?;
-                let (worker, root, reading) = self.authorize(&uri, Access::Read)?;
-                let records = worker.list(root)?;
-                let record = worker.get(root, &resolve(&uri, &records, reading)?.uid)?;
+                let (backend, root, reading) = self.authorize(&uri, Access::Read)?;
+                let records = backend.list(root)?;
+                let record = backend.get(root, &resolve(&uri, &records, reading)?.uid)?;
                 read(&uri, &record).map(Reply::Record)
             }
             Op::Resolve { uris } => {
@@ -557,14 +567,14 @@ impl State {
                 let mut answers = Vec::new();
                 for uri in &uris {
                     let uri = parse(uri)?;
-                    let (worker, root, _) = self.authorize(&uri, Access::Read)?;
+                    let (backend, root, _) = self.authorize(&uri, Access::Read)?;
                     let mut answer = || {
                         if !listed.contains_key(uri.vault()) {
-                            listed.insert(uri.vault().to_string(), worker.list(root)?);
+                            listed.insert(uri.vault().to_string(), backend.list(root)?);
                         }
                         let uid = &resolve(&uri, &listed[uri.vault()], Reading::Exact)?.uid;
                         if !fetched.contains_key(uid) {
-                            fetched.insert(uid.clone(), worker.get(root, uid)?);
+                            fetched.insert(uid.clone(), backend.get(root, uid)?);
                         }
                         read(&uri, &fetched[uid])
                     };
@@ -578,30 +588,40 @@ impl State {
             Op::Create { uri, fields } => {
                 fields.check_input()?;
                 let uri = parse(&uri)?;
-                let (worker, root, _) = self.authorize(&uri, Access::Write)?;
+                let (backend, root, _) = self.authorize(&uri, Access::Write)?;
                 let Some(Target::Path(names)) = uri.target() else {
                     return Err(Error::usage("name the record to create"));
                 };
                 let (name, folder) = names.split_last().expect("a path is never empty");
-                worker.create(root, folder, name, &KeeperRecord::create(&fields)?)?;
+                backend.create(root, folder, name, KeeperRecord::create(&fields)?)?;
                 Ok(Reply::Done)
             }
             Op::Update { uri, fields, unset } => {
                 fields.check_input()?;
                 let uri = parse(&uri)?;
-                let (worker, root, reading) = self.authorize(&uri, Access::Write)?;
-                let records = worker.list(root)?;
+                let (backend, root, reading) = self.authorize(&uri, Access::Write)?;
+                let records = backend.list(root)?;
                 let uid = &resolve(&uri, &records, reading)?.uid;
-                worker.update(root, uid, |record| record.update(&fields, &unset))?;
+                backend.update(root, uid, &fields, &unset)?;
                 Ok(Reply::Done)
             }
             Op::Worker | Op::Lock | Op::Status => unreachable!("handled by the connection"),
         }
     }
 
-    /// The worker and the vault's root, if a current grant covers the URI. Of
+    /// Stops the worker, and drops the grants that need it.
+    fn drop_worker(&mut self) {
+        self.worker = None;
+        self.grants.retain(|_, grant| !grant.needs_worker());
+    }
+
+    /// The vault's backend and root, if a current grant covers the URI. Of
     /// several grants, only the narrowest is used, and so kept from going idle.
-    fn authorize(&mut self, uri: &Uri, access: Access) -> Result<(&Worker, &[String], Reading)> {
+    fn authorize(
+        &mut self,
+        uri: &Uri,
+        access: Access,
+    ) -> Result<(&dyn Backend, &[String], Reading)> {
         let now = now();
         let covering = self.grants.iter_mut();
         let covering = covering.filter(|(_, g)| g.is_current(now) && g.covers(uri, access));
@@ -614,17 +634,19 @@ impl State {
                 _ => None,
             },
         });
-        match (&self.worker, narrowest) {
-            (Some(worker), Some((_, grant))) => {
-                grant.used_at = now;
-                let reading = match grant.records {
-                    Some(_) => Reading::Exact,
-                    None => Reading::Typed,
-                };
-                Ok((worker, &grant.roots[uri.vault()], reading))
-            }
-            _ => Err(locked(uri.vault())),
-        }
+        let locked = || locked(uri.vault());
+        let (_, grant) = narrowest.ok_or_else(locked)?;
+        let place = &grant.places[uri.vault()];
+        let backend: &dyn Backend = match place.backend {
+            BackendKind::Keeper => self.worker.as_ref().ok_or_else(locked)?,
+            BackendKind::Memory => &self.memory,
+        };
+        grant.used_at = now;
+        let reading = match grant.records {
+            Some(_) => Reading::Exact,
+            None => Reading::Typed,
+        };
+        Ok((backend, &place.root, reading))
     }
 }
 
@@ -805,7 +827,7 @@ mod tests {
     fn grants_expire_when_idle_and_at_their_limit() {
         let secs = Duration::from_secs;
         let grant = Grant {
-            roots: BTreeMap::new(),
+            places: BTreeMap::new(),
             records: None,
             idle: secs(10),
             used_at: secs(100),

@@ -62,6 +62,22 @@ struct KeeperBackend {
 #[serde(tag = "backend", rename_all = "lowercase", deny_unknown_fields)]
 enum Vault {
     Keeper { root: String },
+    Memory {},
+}
+
+/// Where a vault's records are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub backend: BackendKind,
+    /// The folder that nothing outside of can be reached.
+    pub root: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendKind {
+    Keeper,
+    /// The daemon's memory, until it exits.
+    Memory,
 }
 
 impl Config {
@@ -93,14 +109,18 @@ impl Config {
 
     fn parse(text: &str) -> Result<Self> {
         let config: Config = toml::from_str(text).map_err(|e| Error::usage(e.to_string()))?;
-        for (name, Vault::Keeper { root }) in &config.vaults {
+        let mut uses_keeper = false;
+        for (name, vault) in &config.vaults {
             if name.is_empty() {
                 return Err(Error::usage("a vault name is empty"));
             }
-            parse_path(root).map_err(|e| Error::usage(format!("root of vault {name}: {e}")))?;
+            if let Vault::Keeper { root } = vault {
+                uses_keeper = true;
+                parse_path(root).map_err(|e| Error::usage(format!("root of vault {name}: {e}")))?;
+            }
         }
         match &config.backends.keeper {
-            None if !config.vaults.is_empty() => Err(Error::usage(
+            None if uses_keeper => Err(Error::usage(
                 "a keeper vault needs python in [backends.keeper]",
             )),
             Some(keeper) if !keeper.python.is_absolute() => Err(Error::usage(
@@ -114,10 +134,17 @@ impl Config {
         self.vaults.keys().map(String::as_str)
     }
 
-    /// The path of a vault's root folder in Keeper.
-    pub fn root(&self, vault: &str) -> Result<Vec<String>> {
+    pub fn place(&self, vault: &str) -> Result<Place> {
         match self.vaults.get(vault) {
-            Some(Vault::Keeper { root }) => Ok(parse_path(root)?),
+            Some(Vault::Keeper { root }) => Ok(Place {
+                backend: BackendKind::Keeper,
+                root: parse_path(root)?,
+            }),
+            // All memory vaults share one store, with a folder for each.
+            Some(Vault::Memory {}) => Ok(Place {
+                backend: BackendKind::Memory,
+                root: vec![vault.to_string()],
+            }),
             None => Err(Error::new(
                 Code::UnmappedVault,
                 format!("vault {vault} is not in the host config"),
@@ -130,10 +157,10 @@ impl Config {
         }
     }
 
-    /// As [`Config::root`], but suggests the right URI if the vault's name was
+    /// As [`Config::place`], but suggests the right URI if the vault's name was
     /// typed with an unencoded `/`.
     pub fn check_vault(&self, uri: &Uri) -> Result<()> {
-        let Err(e) = self.root(uri.vault()) else {
+        let Err(e) = self.place(uri.vault()) else {
             return Ok(());
         };
         if let Some(Target::Path(names)) = uri.target() {
@@ -214,8 +241,8 @@ mod tests {
             config.vault_names().collect::<Vec<_>>(),
             ["MyCo/prd", "personal"]
         );
-        assert_eq!(config.root("personal").unwrap(), Vec::<String>::new());
-        assert_eq!(config.root("MyCo/prd").unwrap(), ["MyCo", "a/b"]);
+        assert_eq!(config.place("personal").unwrap().root, Vec::<String>::new());
+        assert_eq!(config.place("MyCo/prd").unwrap().root, ["MyCo", "a/b"]);
     }
 
     #[test]

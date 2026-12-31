@@ -12,10 +12,6 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 - **T13.** Test whether Keeper's own trash can replace `_trash/`. Commander has `trash list` and `trash restore`.
 - **T12.** Record what the server returns for an out-of-date revision.
 
-## M2: daemon
-
-- **T8.** The commands, protocol, and trait don't match. Add `sync` to both the protocol and the trait. Build every protocol operation for the memory backend in M2, with a test backend that injects errors. Answer a multi-variable request from one snapshot.
-
 ## M4: Keeper, read-only
 
 - **T5, blocker.** Add `[backends.keeper] user` and an optional `server`. Reuse a live worker, and hold a lock during login.
