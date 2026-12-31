@@ -64,6 +64,8 @@ def handle(vault: Vault, request: dict) -> dict:
         "get": vault.get_record,
         "create": vault.create_record,
         "update": vault.update_record,
+        "trash": vault.trash_record,
+        "purge": vault.purge_record,
     }[request.pop("op")]
     try:
         try:

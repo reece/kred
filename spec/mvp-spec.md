@@ -381,7 +381,7 @@ The daemon is the `kred` binary running in the background. `kred auth` starts it
 - **Directory:** created with mode 0700. If it already exists and is a symlink, has another owner, or has another mode, fail. Never repair it.
 - **Peer check:** both sides verify that the other has the same UID before sending anything (`SO_PEERCRED` on Linux, `getpeereid` on macOS).
 - **Single instance:** there is one daemon per user. It holds a lock on `$XDG_STATE_HOME/kred/daemon.lock` for its lifetime, and writes its socket's directory there, so that clients find it whatever their `XDG_RUNTIME_DIR` is. It replaces a stale socket only while holding the lock.
-- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `revoke`, `lock`, `status`, `list`, `get`, `resolve`, `create`, `update`, `move`, `purge`. A version mismatch is an error that says to run `kred lock`. The messages for `lock` and `status` never change, so both work across versions.
+- **Protocol:** length-prefixed JSON. Requests carry a protocol version, ID, operation, and vault. Operations: `grant`, `revoke`, `lock`, `status`, `list`, `get`, `resolve`, `create`, `update`, `delete`, `confirm`, `purge`. A version mismatch is an error that says to run `kred lock`. The messages for `lock` and `status` never change, so both work across versions.
 - **Cache:** the daemon keeps record names for each unlocked vault, and values for records it has fetched. It refreshes every 5 minutes, and after each write. A refresh builds a new snapshot and swaps it in, so reads never see a partial vault.
 - **Performance target:** warm `kred get` under 0.5 s at p95.
 
@@ -458,14 +458,18 @@ pub trait Backend {
     fn get(&self, root: &[String], uid: &str) -> Result<KeeperRecord>;
     fn create(&self, root: &[String], folder: &[String], name: &str, record: KeeperRecord) -> Result<()>;  // creates missing folders
     fn update(&self, root: &[String], uid: &str, fields: &Fields, unset: &[String]) -> Result<()>;
+    fn trash(&self, root: &[String], uid: &str) -> Result<String>;  // returns the name it has in the trash
+    fn purge(&self, root: &[String], uid: &str) -> Result<()>;
 }
 ```
 
-- `root` is the vault's root folder. A backend refuses anything outside it. M6 adds moving and purging.
+- `root` is the vault's root folder. A backend refuses anything outside it.
 - Every backend stores a record in Keeper's form, so the field mapping (section 4.1) applies to all of them.
 - The memory backend lives in the daemon. Its contents last until the daemon exits, which is 10 seconds after the last grant ends.
-- `kred delete` moves the record to `_trash/<original folder path>/` inside the vault's root, and adds the UID to the name if it is already taken. `get`, `run`, and `env` refuse records in `_trash/`.
-- `kred purge` requires typed confirmation on a TTY. Its output says that Keeper may keep the record and its history, and that a leaked credential must be rotated at its issuer.
+- `kred delete` moves the record to `_trash/<original folder path>/` inside the vault's root, and adds the UID to the name if it is already taken. `get`, `run`, and `env` refuse records in `_trash/`, and `ls` still lists them.
+- `kred delete` is refused (DENIED) if the record is in more than one Keeper folder, or if the move would take it out of a shared folder, or into one.
+- `kred purge` works on any record of the vault, in the trash or not. It requires the record's name typed on a TTY. The daemon purges only with a token that it gave out for that record. A token works once, for 5 minutes.
+- In Keeper, only the record's owner can purge it, and it is deleted for everyone it is shared with. A refusal by Keeper is an error. The output of `kred purge` says that Keeper may keep the record and its history, and that a leaked credential must be rotated at its issuer.
 
 ## 9. Repository
 
@@ -561,7 +565,6 @@ The daemon adds JSON lines to `$XDG_STATE_HOME/kred/audit.jsonl` (directory 0700
 - Does a session end when the worker exits without `logout`?
 - Is the persistent-login setting per device or for the whole account?
 - Can `#` and `/` appear in Keeper record titles and folder names, as the server sees them?
-- Can Keeper's own trash list and restore deleted records? If so, it may replace `_trash/` in M6.
 - Does moving a record change who it is shared with?
 - Can the worker hand over its terminal and detach as section 7.2 describes?
 

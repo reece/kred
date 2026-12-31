@@ -101,7 +101,7 @@ def test_lock_and_status_work_across_versions(host):
 def test_a_changed_root_must_be_unlocked_again(host):
     host.auth("--vault", "test", "--vault", "My/all")
     text = host.config.read_text()
-    host.config.write_text(text.replace('root = "cred-test"', 'root = "elsewhere"'))
+    host.config.write_text(text.replace('root = "kred-test"', 'root = "elsewhere"'))
     host.terminal("auth", "--vault", "My/all")
     assert host.error("ls", "kred://test")[0] == 81
     host.ok("ls", "kred://My%2Fall")

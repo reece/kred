@@ -209,4 +209,12 @@ impl Backend for Worker {
             custom: &record.custom,
         })
     }
+
+    fn trash(&self, place: &Place, uid: &str) -> Result<String> {
+        self.call(json!({"op": "trash", "root": place.root, "nested": place.nested, "uid": uid}))
+    }
+
+    fn purge(&self, place: &Place, uid: &str) -> Result<()> {
+        self.call(json!({"op": "purge", "root": place.root, "nested": place.nested, "uid": uid}))
+    }
 }

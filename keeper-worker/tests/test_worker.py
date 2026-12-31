@@ -258,3 +258,76 @@ def test_errors_never_carry_commander_text(server, vault, monkeypatch):
     monkeypatch.setattr("keepercommander.sync_down.sync_down", fail)
     reply = call(vault, "get", root=[], uid="x", fresh=True)
     assert reply["error"] == {"code": "BACKEND", "message": "Keeper request failed (RuntimeError)"}
+
+
+def login_record(title):
+    return {"type": "login", "title": title, "fields": [text("password", "x")], "custom": []}
+
+
+def placed(server, uid):
+    return [folder for folder, other, _ in server.load()["placements"] if other == uid]
+
+
+def test_trash_keeps_the_folder_path_and_every_record(server, vault):
+    work = server.add_folder("Work")
+    deep = server.add_folder("a/b", work)
+    first = server.add_record(login_record("r"), deep)
+    second = server.add_record(login_record("r"), deep)
+    assert call(vault, "trash", root=["Work"], uid=first) == {"ok": "r"}
+    assert call(vault, "trash", root=["Work"], uid=second) == {"ok": f"r~{second}"}
+    listed = call(vault, "list", root=["Work"])["ok"]
+    assert {r["uid"]: (r["folder"], r["name"]) for r in listed} == {
+        first: (["_trash", "a/b"], "r"),
+        second: (["_trash", "a/b"], f"r~{second}"),
+    }
+    assert server.record_data(second) == login_record(f"r~{second}")
+
+
+def test_trash_works_from_the_top_of_keeper_and_in_a_shared_folder(server, vault):
+    top = server.add_record(login_record("top"))
+    team = server.add_shared_folder("Team")
+    shared = server.add_record(login_record("shared"), team)
+    # Leaving the shared folder would take the record away from the team.
+    refused = call(vault, "trash", root=[], uid=shared)
+    assert refused["error"]["code"] == "DENIED"
+    assert placed(server, shared) == [team]
+    assert call(vault, "trash", root=[], uid=top) == {"ok": "top"}
+    assert call(vault, "trash", root=["Team"], uid=shared) == {"ok": "shared"}
+    [record] = call(vault, "list", root=["Team"])["ok"]
+    assert record["folder"] == ["_trash"]
+
+
+def test_trash_and_purge_stay_inside_the_vault(server, vault):
+    work, other = server.add_folder("Work"), server.add_folder("Other")
+    outside = server.add_record(login_record("outside"), other)
+    linked = server.add_record(login_record("linked"), work)
+    server.link(linked, other)
+    before = server.load()["placements"]
+    for op in ("trash", "purge"):
+        assert call(vault, op, root=["Work"], uid=outside)["error"]["code"] == "NOT_FOUND"
+        assert call(vault, op, root=["Work"], uid=linked)["error"]["code"] == "DENIED"
+    record = server.add_record(login_record("r"), work)
+    nested = call(vault, "trash", root=["Work"], nested=[["Work", "_trash"]], uid=record)
+    assert nested["error"]["code"] == "DENIED"
+    assert server.load()["placements"][: len(before)] == before
+
+
+def test_purge_deletes_only_what_the_person_owns(server, vault):
+    work = server.add_folder("Work")
+    mine = server.add_record(login_record("mine"), work)
+    theirs = server.add_record(login_record("theirs"), work, owner=False)
+    assert call(vault, "purge", root=["Work"], uid=theirs)["error"]["code"] == "DENIED"
+    assert call(vault, "purge", root=["Work"], uid=mine) == {"ok": None}
+    assert list(server.load()["records"]) == [theirs]
+    assert [r["uid"] for r in call(vault, "list", root=["Work"])["ok"]] == [theirs]
+
+
+def test_a_purge_that_keeper_refuses_is_a_failure(server, vault, monkeypatch):
+    work = server.add_folder("Work")
+    uid = server.add_record(login_record("r"), work)
+    server.change(purge_status="access_denied")
+    assert call(vault, "purge", root=["Work"], uid=uid)["error"]["code"] == "DENIED"
+    # Nor is a result that says nothing taken for a success.
+    monkeypatch.setattr(server, "_command_record_update", lambda state, rq: {})
+    assert call(vault, "purge", root=["Work"], uid=uid)["error"]["code"] == "BACKEND"
+    assert list(server.load()["records"]) == [uid]

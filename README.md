@@ -11,7 +11,7 @@ tested only against a stand-in for Keeper's server. Linux only.
 
 You need Rust, [`uv`](https://docs.astral.sh/uv/), [`just`](https://just.systems),
 and an unlocked desktop keyring. Everything here stays in one Keeper folder,
-`cred-test`, which the first `create` makes.
+`kred-test`, which the first `create` makes.
 
 ```sh
 just install
@@ -23,7 +23,7 @@ python = "$PWD/keeper-worker/.venv/bin/python"
 
 [vaults.test]
 backend = "keeper"
-root = "cred-test"
+root = "kred-test"
 EOF
 
 kred auth --vault test                      # asks for your Keeper login
@@ -43,6 +43,8 @@ kred get kred://test/hello                  # JSON; masked on a terminal
 kred get kred://test/hello#key              # one value
 kred create kred://test/a/b --from-json -   # JSON on stdin; makes folder a
 kred update kred://test/a/b --prompt --unset old_key
+kred delete kred://test/a/b                 # move to the vault's _trash folder
+kred purge kred://test/_trash/a/b           # delete permanently; asks for its name
 kred lock                                   # lock everything now
 kred status                                 # what is unlocked, and for how long
 kred config check                           # test the config, without logging in
@@ -96,7 +98,11 @@ In fish, use `kred env --shell fish | source`.
   new login. It doesn't change that setting.
 - While a vault is unlocked, any process running as you can use it. The worker
   then holds your whole Keeper vault in memory.
-- There is no delete yet.
+- Records in `_trash` can be listed and purged, but not read. To restore one,
+  move it back in Keeper's app.
+- `kred purge` deletes a record for everyone it is shared with, and only its
+  owner can do it. Keeper may still keep its history. Rotate a leaked credential
+  at its issuer.
 
 ## Documentation
 

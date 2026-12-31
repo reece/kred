@@ -10,6 +10,9 @@ use crate::keeper::KeeperRecord;
 use crate::record::Fields;
 use crate::{Code, Error, Result};
 
+/// Where deleted records go, inside a vault's root. Also in the Keeper worker.
+pub const TRASH: &str = "_trash";
+
 /// A record's place and field names, without values.
 #[derive(Deserialize)]
 pub struct Summary {
@@ -38,6 +41,11 @@ pub trait Backend {
     /// Sets `fields` and removes `unset`. Fails if the record is changed
     /// elsewhere meanwhile.
     fn update(&self, place: &Place, uid: &str, fields: &Fields, unset: &[String]) -> Result<()>;
+    /// Moves the record to the same folder below `TRASH`. Returns its name
+    /// there, which has the UID added if the name was taken.
+    fn trash(&self, place: &Place, uid: &str) -> Result<String>;
+    /// Deletes the record permanently.
+    fn purge(&self, place: &Place, uid: &str) -> Result<()>;
 }
 
 /// Records that last until the daemon exits.
@@ -114,6 +122,33 @@ impl Backend for Memory {
         found.record = changed;
         Ok(())
     }
+
+    fn trash(&self, place: &Place, uid: &str) -> Result<String> {
+        let mut records = self.records.borrow_mut();
+        let i = position(&records, place, uid)?;
+        let below = &records[i].folder[place.root.len()..];
+        let folder = [&place.root, &[TRASH.to_string()][..], below].concat();
+        let mut name = records[i].name.clone();
+        if records.iter().any(|s| s.folder == folder && s.name == name) {
+            name = format!("{name}~{uid}");
+        }
+        records[i].folder = folder;
+        records[i].name.clone_from(&name);
+        Ok(name)
+    }
+
+    fn purge(&self, place: &Place, uid: &str) -> Result<()> {
+        let mut records = self.records.borrow_mut();
+        let i = position(&records, place, uid)?;
+        records.remove(i);
+        Ok(())
+    }
+}
+
+fn position(records: &[Stored], place: &Place, uid: &str) -> Result<usize> {
+    let mut records = records.iter();
+    let found = records.position(|s| s.uid == uid && s.folder.starts_with(&place.root));
+    found.ok_or_else(missing)
 }
 
 fn missing() -> Error {
@@ -160,5 +195,25 @@ mod tests {
         assert_eq!(serde_json::to_string(&read()).unwrap(), r#"{"k":"v"}"#);
         update(r#"{"x":"y"}"#, &["k".to_string()]).unwrap();
         assert_eq!(serde_json::to_string(&read()).unwrap(), r#"{"x":"y"}"#);
+    }
+
+    #[test]
+    fn the_trash_keeps_every_record() {
+        let memory = Memory::default();
+        let (a, b) = (Place::memory("a"), Place::memory("b"));
+        let names = ["r", "r~m2"];
+        for name in names {
+            let new = KeeperRecord::create(&fields(r#"{"k":"v"}"#)).unwrap();
+            memory.create(&a, &["f".to_string()], "r", new).unwrap();
+            let uid = &memory.list(&a).unwrap().pop().unwrap().uid;
+            assert_eq!(memory.trash(&b, uid).unwrap_err().code, Code::NotFound);
+            assert_eq!(memory.purge(&b, uid).unwrap_err().code, Code::NotFound);
+            assert_eq!(memory.trash(&a, uid).unwrap(), name);
+        }
+        let listed = memory.list(&a).unwrap();
+        assert_eq!([&listed[0].name, &listed[1].name], names);
+        assert!(listed.iter().all(|r| r.folder == [TRASH, "f"]));
+        memory.purge(&a, &listed[0].uid).unwrap();
+        assert_eq!(memory.list(&a).unwrap().len(), 1);
     }
 }

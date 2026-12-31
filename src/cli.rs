@@ -86,6 +86,10 @@ enum Command {
         #[arg(long, value_name = "FIELD")]
         unset: Vec<String>,
     },
+    /// Move a record to the trash, the _trash folder in its vault
+    Delete { uri: String },
+    /// Delete a record permanently, after asking you to type its name
+    Purge { uri: String },
     /// Approve kred.toml, after showing what it asks for
     Allow {
         /// The file, instead of the nearest kred.toml
@@ -227,6 +231,15 @@ fn execute(command: Command, core_limit: Rlimit) -> Result<()> {
             )
             .map(drop)
         }
+        Command::Delete { uri } => {
+            let uri = record_uri(&uri)?.to_string();
+            let Reply::Moved(to) = call(&uri, Op::Delete { uri: uri.clone() })? else {
+                return Err(unexpected());
+            };
+            eprintln!("Moved to {to}");
+            Ok(())
+        }
+        Command::Purge { uri } => purge(&record_uri(&uri)?),
         Command::Allow { file } => allow(file.as_deref()),
         Command::Deny { file } => {
             let path = manifest::deny(file.as_deref())?;
@@ -340,6 +353,46 @@ fn allow(file: Option<&Path>) -> Result<()> {
     manifest.allow()?;
     log_approval("allow", manifest.path());
     revoke(manifest.path())
+}
+
+/// Deletes a record permanently, if the person types its name.
+fn purge(uri: &Uri) -> Result<()> {
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Err(Error::usage("purge needs a terminal, to ask you"));
+    }
+    let text = uri.to_string();
+    let Reply::Confirm { name, token } = call(&text, Op::Confirm { uri: text.clone() })? else {
+        return Err(unexpected());
+    };
+    let name = display(&name, true);
+    let in_keeper = Config::load()?.place(uri.vault())?.backend == BackendKind::Keeper;
+    eprintln!("This permanently deletes {text}");
+    if in_keeper {
+        eprintln!("It is deleted for everyone it is shared with.");
+    }
+    eprint!("Type the record's name, {name}, to confirm: ");
+    let mut answer = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|e| Error::usage(format!("cannot read the answer: {e}")))?;
+    // A record can have an empty name, which Enter alone must not confirm.
+    if answer.trim().is_empty() || answer.trim() != name.trim() {
+        return Err(Error::usage("not confirmed; nothing was deleted"));
+    }
+    call(
+        &text,
+        Op::Purge {
+            uri: text.clone(),
+            token,
+        },
+    )?;
+    eprintln!("Deleted {text}");
+    if in_keeper {
+        eprintln!("Keeper may keep the record and its history.");
+    }
+    eprintln!("If the credential leaked, rotate it at its issuer.");
+    Ok(())
 }
 
 fn log_approval(event: &str, path: &str) {

@@ -41,9 +41,14 @@ Checked by running Commander 18.2.2's own code against a stand-in for Keeper's s
 
 ## From the first live login
 
-On 2026-12-30 the owner ran the README's steps with a real Keeper account: `kred auth`, then `create` and `get` in the `cred-test` folder. All of them worked, and the owner confirmed that the record is in Keeper.
+On 2026-12-30 the owner ran the README's steps with a real Keeper account: `kred auth`, then `create` and `get` in the test folder. All of them worked, and the owner confirmed that the record is in Keeper.
 
-This doesn't settle G2 (whether this login disturbs the `keeper` command's), and it isn't recorded whether 2FA or device approval came up. `update`, resuming a login, and an expired session haven't been reported on.
+On the same day, the owner ran `kred auth` again and then `keeper whoami`:
+
+- `kred auth` resumed with persistent login and asked for no password.
+- The `keeper` command was still logged in afterwards, so `kred auth` doesn't end its login. That is one direction of G2. Whether `kred auth` still resumes after `keeper` is used hasn't been reported.
+
+It isn't recorded whether 2FA or device approval came up. `update`, `delete`, `purge`, resuming after sleep, and an expired session haven't been reported on.
 
 ## Needs a live login
 

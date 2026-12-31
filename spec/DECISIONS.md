@@ -113,3 +113,13 @@
 | Records in a nested root belong only to the inner vault. | Otherwise unlocking an outer vault also unlocks production (S2). |
 | A record that is also in a folder outside the vault can't be changed. | The change would reach beyond the vault (S3). |
 | An update that conflicts with another change fails, without a retry. | The user should see what changed (T12). |
+
+## Made by Claude for delete and purge
+
+| Decision | Reason |
+|---|---|
+| Keep `_trash/` instead of using Keeper's own trash. | It works the same in every backend, and doesn't depend on Keeper behavior that hasn't been tested (T13). |
+| `delete` is refused if it would change who a record is shared with. | Moving it out of a shared folder would take it away from others without saying so (T13). |
+| `purge` is refused unless you own the record, and its result is checked. | It deletes the record for everyone, and Commander reports a refusal as a success (T13). |
+| The daemon gives a single-use token for each purge, and purges only the record it was given for. | The question to the person can't be skipped by accident, or answered for another record (S10). A program running as the user can still ask for a token. |
+| `ls` lists the trash. | Otherwise nothing shows what can be purged. |

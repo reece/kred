@@ -109,14 +109,14 @@ def test_nothing_outside_the_root_is_reachable(host):
     assert host.error(*update, stdin='{"a":"b"}')[0] == 80
     assert "private" in host.ok("ls", "kred://My%2Fall")
     # The record belongs only to the vault with the inner root.
-    assert "cred-test" not in host.ok("ls", "kred://My%2Fall")
-    assert host.error("get", "kred://My%2Fall/cred-test/r")[0] == 80
-    create = ("create", "kred://My%2Fall/cred-test/new", "--from-json", "-")
+    assert "kred-test" not in host.ok("ls", "kred://My%2Fall")
+    assert host.error("get", "kred://My%2Fall/kred-test/r")[0] == 80
+    create = ("create", "kred://My%2Fall/kred-test/new", "--from-json", "-")
     assert host.error(*create, stdin='{"a":"b"}')[0] == 82
 
 
 def test_records_made_in_keeper(host):
-    folder = host.keeper.add_folder("cred-test")
+    folder = host.keeper.add_folder("kred-test")
     uid = host.keeper.add_record(
         {
             "type": "databaseCredentials",

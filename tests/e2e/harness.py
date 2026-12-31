@@ -22,7 +22,7 @@ import fake_keeper  # noqa: E402
 
 KRED = ROOT / "target" / "debug" / "kred"
 # Prompts whose answers are shown.
-ECHOED = {"email", "[y/N]"}
+ECHOED = {"email", "[y/N]", "to confirm:"}
 SECRET = "s3cr=t \"'$x é"
 
 
@@ -45,7 +45,7 @@ class Host:
         self.config.parent.mkdir(parents=True)
         self.config.write_text(
             f'[backends.keeper]\npython = "{python}"\n'
-            '[vaults.test]\nbackend = "keeper"\nroot = "cred-test"\n'
+            '[vaults.test]\nbackend = "keeper"\nroot = "kred-test"\n'
             '[vaults."My/all"]\nbackend = "keeper"\nroot = ""\n'
         )
         self.config.chmod(0o600)
