@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -331,3 +332,14 @@ def test_a_purge_that_keeper_refuses_is_a_failure(server, vault, monkeypatch):
     monkeypatch.setattr(server, "_command_record_update", lambda state, rq: {})
     assert call(vault, "purge", root=["Work"], uid=uid)["error"]["code"] == "BACKEND"
     assert list(server.load()["records"]) == [uid]
+
+
+def test_the_published_package_needs_the_same_versions():
+    root = Path(__file__).parents[2]
+    pattern = r"^(?:dependencies|requires-python) = .*$"
+    published, worker = (
+        re.findall(pattern, path.read_text(encoding="utf-8"), re.MULTILINE)
+        for path in (root / "pyproject.toml", root / "keeper-worker" / "pyproject.toml")
+    )
+    assert len(published) == 2
+    assert sorted(published) == sorted(worker)

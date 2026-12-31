@@ -1,11 +1,40 @@
-# Developer tooling only. The Keeper worker is its own project, in keeper-worker/.
+# The PyPI package: the kred command and the Keeper worker in one wheel. The worker
+# is also its own project, in keeper-worker/, with the lockfile for a checkout.
+
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
 
 [project]
-name = "kred-dev"
-version = "0.0.0"
+name = "kred"
+description = "Resolve kred:// URIs to credentials in Keeper and other vaults"
+authors = [{ name = "Reece Hart", email = "reecehart@gmail.com" }]
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
 requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = ["keepercommander==18.2.2"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/reece/kred"
+Issues = "https://github.com/reece/kred/issues"
+
+[tool.maturin]
+bindings = "bin"
+module-name = "kred_keeper_worker"
+python-source = "keeper-worker/src"
 
 [tool.uv]
+# `uv sync` makes only the developer tools.
 package = false
 default-groups = ["lint"]
 

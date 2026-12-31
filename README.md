@@ -4,24 +4,20 @@ A command line and daemon that resolve `kred://` URIs to credentials in Keeper
 and, later, other vaults.
 
 **Status: early.** It reads and writes records in a personal Keeper vault.
-[spec/FINDINGS.md](spec/FINDINGS.md) lists what has worked with a real Keeper
+[spec/FINDINGS.md](https://github.com/reece/kred/blob/main/spec/FINDINGS.md) lists what has worked with a real Keeper
 account. The rest is tested only against a stand-in for Keeper's server. Linux
 only.
 
 ## Install
 
-You need Rust, [`uv`](https://docs.astral.sh/uv/), [`just`](https://just.systems),
-and an unlocked desktop keyring. Everything here stays in one Keeper folder,
-`kred-test`, which the first `create` makes.
+You need [`uv`](https://docs.astral.sh/uv/) and an unlocked desktop keyring. Everything
+here stays in one Keeper folder, `kred-test`, which the first `create` makes.
 
 ```sh
-just install
+uv tool install kred
 
 mkdir -p ~/.config/kred
 (umask 077; cat > ~/.config/kred/config.toml) <<EOF
-[backends.keeper]
-python = "$HOME/.local/share/kred/keeper-worker/.venv/bin/python"
-
 [vaults.test]
 backend = "keeper"
 root = "kred-test"
@@ -32,9 +28,18 @@ kred create kred://test/hello --prompt
 kred get --mask=off kred://test/hello
 ```
 
-`just install` copies the Keeper worker to `~/.local/share/kred/keeper-worker`, so
-later changes in the checkout don't affect it. To upgrade, run `kred lock`, update
-the checkout, and run `just install` again.
+To upgrade, run `kred lock`, then `uv tool upgrade kred`.
+
+The Python package contains the `kred` command and its Keeper worker, which is a
+Python program. `kred` runs the worker with the Python installed beside it. The
+crate, `cargo install kred`, has only the command. To use Keeper with it, install
+the Python package in any virtual environment, and give that environment's Python
+by its absolute path in the config:
+
+```toml
+[backends.keeper]
+python = "/path/to/venv/bin/python"
+```
 
 For `kred create`, type `key=value` lines, then an empty line.
 
@@ -116,11 +121,11 @@ In fish, use `kred env --shell fish | source`.
 
 ## Documentation
 
-- [spec/mvp-spec.md](spec/mvp-spec.md): requirements and milestones.
-- [spec/DECISIONS.md](spec/DECISIONS.md): decisions and reasons, including what
+- [spec/mvp-spec.md](https://github.com/reece/kred/blob/main/spec/mvp-spec.md): requirements and milestones.
+- [spec/DECISIONS.md](https://github.com/reece/kred/blob/main/spec/DECISIONS.md): decisions and reasons, including what
   the prototype defers.
-- [spec/FINDINGS.md](spec/FINDINGS.md): what is known about Keeper Commander.
-- [spec/OPEN-FINDINGS.md](spec/OPEN-FINDINGS.md): review findings to settle, by
+- [spec/FINDINGS.md](https://github.com/reece/kred/blob/main/spec/FINDINGS.md): what is known about Keeper Commander.
+- [spec/OPEN-FINDINGS.md](https://github.com/reece/kred/blob/main/spec/OPEN-FINDINGS.md): review findings to settle, by
   milestone.
 
 ## Development
@@ -133,7 +138,15 @@ Tasks are `just` recipes, and CI runs the same ones.
 | `just devready` | Create `.venv` folders and install git hooks |
 | `just cqa` | Run lockfile, lint and format checks |
 | `just test` | Run Rust, worker and end-to-end tests |
+| `just build` | Build the crate and the Python package |
+| `just test-wheel` | Install the built wheel, and run the end-to-end tests with it |
 | `just test-live` | Run tests against your real Keeper account |
+
+`just install` installs `kred` from a checkout. It needs Rust and
+[`just`](https://just.systems). It puts the Keeper worker in
+`~/.local/share/kred/keeper-worker`, with the exact dependencies in
+`keeper-worker/uv.lock`, so later changes in the checkout don't affect it. Set
+`python` to `.venv/bin/python` in that folder.
 
 Only `just test-live` connects to Keeper, and CI never runs it. It needs the login
 that `kred auth` saved, and persistent login turned on in Keeper, because it never

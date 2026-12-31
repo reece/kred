@@ -136,7 +136,7 @@ Out of scope:
   3. create, update, move, and delete records in a dedicated test folder.
 - **G2 (HUMAN GATE, M0).** Using the `keeper` CLI and the worker on the same machine must not invalidate either login.
 - **G3 (HUMAN GATE, after M4). First release.** The owner uses `kred` daily before work continues. The order of later milestones may change here.
-- Toolchain: Rust 1.88 or later. The Keeper worker needs Python 3.10 or later and `keepercommander`, installed from a hash-pinned lockfile.
+- Toolchain: Rust 1.88 or later. The Keeper worker needs Python 3.10 or later and `keepercommander`, installed from a hash-pinned lockfile in a checkout. The PyPI package pins only the version of `keepercommander`.
 
 If G1 or G2 fails, stop and report. Do not change the backend without a revised spec.
 
@@ -174,7 +174,7 @@ Typed input:
 - **Permissions:** mode 0600 and owned by the current user. `kred` refuses to run otherwise.
 - **Vaults:** each `[vaults.NAME]` table names a backend and its options. An unlisted vault fails with UNMAPPED_VAULT, and the error shows the table to add. There are no built-in vaults.
 - **Keeper vaults:** `root` is required. It is a folder path with the same encoding as a URI path, so `MyCo/prd` means folder `prd` inside folder `MyCo`. Use `root = ""` for the whole Keeper vault.
-- **Keeper worker:** `[backends.keeper] python` is required if any vault uses keeper. It is the absolute path of the worker's Python interpreter.
+- **Keeper worker:** `[backends.keeper] python` is the absolute path of the worker's Python interpreter. Without it, `kred` uses the `python` in its own directory, which is where the PyPI package puts both. If there is none, a command that needs the worker fails.
 - **CLI defaults:** `[defaults] mask` is `auto`, `on`, or `off`. If absent, `auto` applies. The `--mask` flag overrides it.
 - Unknown keys are errors.
 
@@ -488,7 +488,7 @@ tests/                  # end-to-end tests, and a stand-in for Keeper's server
 
 The Python bindings (M9) become a `python` feature of the same crate.
 
-Install `kred` and the worker with `just install`, then set `[backends.keeper] python`.
+The PyPI package `kred` is one wheel with the binary and the Keeper worker. The crate has only the binary. From a checkout, install both with `just install`, then set `[backends.keeper] python`.
 
 ## 10. Milestones
 
@@ -536,7 +536,7 @@ Each milestone ends with passing tests and a commit.
 - Values loaded by direnv, which stay in the shell and pass to every later child. Prefer `kred run` for production.
 - Terminal scrollback, redirected output, and agent transcripts.
 - Values lingering in the Python worker's memory, which can't be reliably erased, or in swap.
-- A compromised Keeper service or Commander package. The lockfile pins hashes but doesn't vet the code.
+- A compromised Keeper service or Commander package. The lockfile pins hashes but doesn't vet the code. An install from PyPI doesn't use the lockfile.
 - Old copies of the local store in backups, which the old key still opens.
 - A lost laptop with a valid Keeper login. Revoke the device in Keeper.
 

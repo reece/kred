@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[1]
-KRED = ROOT / "target" / "debug" / "kred"
+# `just test-wheel` tests an installed kred instead.
+KRED = Path(os.environ.get("KRED_BIN", ROOT / "target" / "debug" / "kred"))
 # Prompts whose answers are shown.
 ECHOED = {"email", "[y/N]", "to confirm:"}
 

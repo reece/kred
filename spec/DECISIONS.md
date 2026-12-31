@@ -131,3 +131,11 @@
 | `just install` copies the Keeper worker out of the checkout, and the build tool is pinned. | Otherwise any change in the checkout, such as switching branches, changes the code that handles credentials (S11). |
 | There is no `user` or `server` setting for Keeper. | Keeper's keychain entry keeps the email after the first login, and Commander follows Keeper's redirect to another region (T5). |
 | `kred` doesn't offer to turn on persistent login, and has no lock around login. | The setting belongs to the owner's account. A login is reused while its worker runs, so two at once are rare (T5). |
+
+## Made by Claude for publishing
+
+| Decision | Reason |
+|---|---|
+| The PyPI package holds both the binary and the Keeper worker. | One install gives a matching pair. A separate worker package could be at another version. |
+| Without a setting, `kred` runs the `python` in its own directory, and looks nowhere else. | `PATH` could name any Python, and the worker holds the whole vault. |
+| The PyPI package pins `keepercommander`, but not its dependencies. | Pinning all of them in a published wheel would hold back their security fixes until the next `kred` release. The cost is that an install from PyPI gets versions that weren't tested. |

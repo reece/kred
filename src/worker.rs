@@ -54,7 +54,7 @@ fn cannot_run(python: &Path, e: &io::Error) -> Error {
         python.display()
     );
     Error::new(Code::Backend, message)
-        .hint("run `just install` in the kred checkout, and check python in the host config")
+        .hint("install kred with `uv tool install kred`, or check python in the host config")
 }
 
 /// Fails unless the interpreter has the worker installed. Doesn't log in.

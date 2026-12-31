@@ -122,20 +122,15 @@ impl Config {
 
     fn parse(text: &str) -> Result<Self> {
         let config: Config = toml::from_str(text).map_err(|e| Error::usage(e.to_string()))?;
-        let mut uses_keeper = false;
         for (name, vault) in &config.vaults {
             if name.is_empty() {
                 return Err(Error::usage("a vault name is empty"));
             }
             if let Vault::Keeper { root } = vault {
-                uses_keeper = true;
                 parse_path(root).map_err(|e| Error::usage(format!("root of vault {name}: {e}")))?;
             }
         }
         match &config.backends.keeper {
-            None if uses_keeper => Err(Error::usage(
-                "a keeper vault needs python in [backends.keeper]",
-            )),
             Some(keeper) if !keeper.python.is_absolute() => Err(Error::usage(
                 "python in [backends.keeper] must be an absolute path",
             )),
@@ -198,13 +193,27 @@ impl Config {
         Err(e)
     }
 
-    /// The Python interpreter that has the Keeper worker installed.
-    pub fn keeper_python(&self) -> Result<&Path> {
-        self.backends
-            .keeper
-            .as_ref()
-            .map(|k| k.python.as_path())
-            .ok_or_else(|| Error::usage("the host config has no [backends.keeper]"))
+    /// The Python interpreter that has the Keeper worker installed. Unless the
+    /// config names one, it is the one beside this program, where the Python
+    /// package puts both.
+    pub fn keeper_python(&self) -> Result<PathBuf> {
+        if let Some(keeper) = &self.backends.keeper {
+            return Ok(keeper.python.clone());
+        }
+        let program = std::env::current_exe()
+            .map_err(|e| Error::usage(format!("cannot find this program's own path: {e}")))?;
+        let python = program.with_file_name("python");
+        if python.exists() {
+            return Ok(python);
+        }
+        Err(Error::usage(format!(
+            "no Keeper worker: there is no Python beside {}",
+            program.display()
+        ))
+        .hint(
+            "install kred with `uv tool install kred`, or set python in [backends.keeper] \
+             in the host config",
+        ))
     }
 }
 
@@ -296,11 +305,6 @@ mod tests {
                 "\"/venv/bin/python\"",
                 "\"python\"",
                 "must be an absolute path",
-            ),
-            (
-                "[backends.keeper]\n        python = \"/venv/bin/python\"",
-                "",
-                "needs python",
             ),
         ] {
             assert!(EXAMPLE.contains(from), "{from}");

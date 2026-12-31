@@ -2,10 +2,11 @@
 
 import json
 import re
+import shutil
 import sys
 import time
 
-from harness import wait_for
+from harness import KRED, wait_for
 
 BODY = '{"a":"canary-value"}'
 YES = {"[y/N]": "y\n"}
@@ -69,6 +70,25 @@ def test_config_check(host):
     assert host.error("config", "check")[0] == 88
     host.config.write_text("[nope]\n")
     assert host.error("config", "check")[0] == 64
+
+
+def test_without_a_setting_the_worker_is_in_the_python_beside_kred(host):
+    text = host.config.read_text()
+    host.config.write_text(text[text.index("[vaults.test]") :])
+    kred = host.dir / "bin" / "kred"
+    kred.parent.mkdir()
+    shutil.copy(KRED, kred)
+    done = host.command(kred, "config", "check")
+    assert done.returncode == 64
+    assert f"no Python beside {kred}" in done.stderr
+
+    python = kred.with_name("python")
+    (host.dir / "python").rename(python)
+    # As `uv tool install` does, link to the command from a folder in PATH.
+    link = host.dir / "kred"
+    link.symlink_to(kred)
+    done = host.command(link, "config", "check")
+    assert f"the Keeper worker is in {python}\n" in done.stdout
 
 
 def test_the_worker_imports_nothing_from_the_working_directory(host):

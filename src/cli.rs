@@ -305,7 +305,7 @@ fn auth(vaults: &[String], manifest: Option<&Path>, idle_secs: u64, ttl_secs: u6
             })
         };
         if let Reply::NeedWorker = grant()? {
-            client.attach_worker(&worker::login(config.keeper_python()?)?)?;
+            client.attach_worker(&worker::login(&config.keeper_python()?)?)?;
             if let Reply::NeedWorker = grant()? {
                 return Err(Error::new(Code::Backend, "the Keeper worker stopped"));
             }
@@ -484,7 +484,7 @@ fn check_config() -> Result<()> {
     }
     if vaults.iter().any(|(_, p)| p.backend == BackendKind::Keeper) {
         let python = config.keeper_python()?;
-        worker::check(python)?;
+        worker::check(&python)?;
         out += &format!("  the Keeper worker is in {}\n", python.display());
     }
     if manifest::exists()? {
