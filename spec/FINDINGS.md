@@ -43,12 +43,14 @@ Checked by running Commander 18.2.2's own code against a stand-in for Keeper's s
 
 On 2026-12-30 the owner ran the README's steps with a real Keeper account: `kred auth`, then `create` and `get` in the test folder. All of them worked, and the owner confirmed that the record is in Keeper.
 
-On the same day, the owner ran `kred auth` again and then `keeper whoami`:
+On the same day, the owner also ran these with the real account:
 
-- `kred auth` resumed with persistent login and asked for no password.
-- The `keeper` command was still logged in afterwards, so `kred auth` doesn't end its login. That is one direction of G2. Whether `kred auth` still resumes after `keeper` is used hasn't been reported.
+- **G2 holds.** `keeper whoami` was still logged in after `kred auth`, and `kred auth` still resumed after `keeper whoami`.
+- `kred auth` resumed with persistent login several times, and asked for no password.
+- `kred delete` moved a record to `_trash/`, and made the folders it needed. `kred purge` then deleted it, and Keeper no longer listed it.
+- A vault nested in another kept its records to itself.
 
-It isn't recorded whether 2FA or device approval came up. `update`, `delete`, `purge`, resuming after sleep, and an expired session haven't been reported on.
+It isn't recorded whether 2FA or device approval came up. `update`, resuming after sleep, an expired session, and shared folders haven't been reported on.
 
 ## Needs a live login
 
