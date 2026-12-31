@@ -90,6 +90,8 @@ def _detach() -> None:
     null = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
         os.dup2(null, fd)
+    if null > 2:
+        os.close(null)
 
 
 def _exit_when_closed(sock: socket.socket) -> None:

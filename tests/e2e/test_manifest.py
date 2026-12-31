@@ -5,6 +5,7 @@ import os
 import shutil
 import signal
 import subprocess
+from pathlib import Path
 
 import pytest
 from harness import KRED, wait_for
@@ -118,7 +119,7 @@ def test_a_command_keeps_its_own_status_and_signals(project):
     assert project.error("run", "--", "no-such-command")[0] == 64
 
     process = subprocess.Popen([KRED, "run", "--", "sleep", "60"], env=project.env, cwd=project.cwd)
-    wait_for(lambda: b"sleep" in open(f"/proc/{process.pid}/cmdline", "rb").read()[:5])
+    wait_for(lambda: b"sleep" in Path(f"/proc/{process.pid}/cmdline").read_bytes()[:5])
     process.send_signal(signal.SIGINT)
     assert process.wait(5) == -signal.SIGINT
 

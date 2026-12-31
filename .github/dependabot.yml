@@ -4,6 +4,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       patch:
         update-types:
@@ -13,6 +15,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       patch:
         update-types:
@@ -22,6 +26,8 @@ updates:
     directory: "/keeper-worker"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       patch:
         update-types:
@@ -31,6 +37,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     groups:
       patch:
         update-types:
