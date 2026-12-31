@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 
 use serde::Deserialize;
 
+use crate::config::Place;
 use crate::keeper::KeeperRecord;
 use crate::record::Fields;
 use crate::{Code, Error, Result};
@@ -20,23 +21,23 @@ pub struct Summary {
     pub record: KeeperRecord,
 }
 
-/// Every operation takes the vault's root folder, and refuses records outside it.
+/// Every operation takes the vault's place, and refuses records outside it.
 pub trait Backend {
     /// Fetches changes made elsewhere.
     fn sync(&self) -> Result<()>;
-    fn list(&self, root: &[String]) -> Result<Vec<Summary>>;
-    fn get(&self, root: &[String], uid: &str) -> Result<KeeperRecord>;
+    fn list(&self, place: &Place) -> Result<Vec<Summary>>;
+    fn get(&self, place: &Place, uid: &str) -> Result<KeeperRecord>;
     /// Creates missing folders too. Fails if the name is taken.
     fn create(
         &self,
-        root: &[String],
+        place: &Place,
         folder: &[String],
         name: &str,
         record: KeeperRecord,
     ) -> Result<()>;
     /// Sets `fields` and removes `unset`. Fails if the record is changed
     /// elsewhere meanwhile.
-    fn update(&self, root: &[String], uid: &str, fields: &Fields, unset: &[String]) -> Result<()>;
+    fn update(&self, place: &Place, uid: &str, fields: &Fields, unset: &[String]) -> Result<()>;
 }
 
 /// Records that last until the daemon exits.
@@ -58,12 +59,12 @@ impl Backend for Memory {
         Ok(())
     }
 
-    fn list(&self, root: &[String]) -> Result<Vec<Summary>> {
+    fn list(&self, place: &Place) -> Result<Vec<Summary>> {
         let records = self.records.borrow();
         let inside = records.iter().filter_map(|stored| {
             Some(Summary {
                 uid: stored.uid.clone(),
-                folder: stored.folder.strip_prefix(root)?.to_vec(),
+                folder: stored.folder.strip_prefix(&place.root[..])?.to_vec(),
                 name: stored.name.clone(),
                 record: stored.record.without_values(),
             })
@@ -71,21 +72,21 @@ impl Backend for Memory {
         Ok(inside.collect())
     }
 
-    fn get(&self, root: &[String], uid: &str) -> Result<KeeperRecord> {
+    fn get(&self, place: &Place, uid: &str) -> Result<KeeperRecord> {
         let records = self.records.borrow();
-        let mut inside = records.iter().filter(|s| s.folder.starts_with(root));
+        let mut inside = records.iter().filter(|s| s.folder.starts_with(&place.root));
         let found = inside.find(|s| s.uid == uid).ok_or_else(missing)?;
         Ok(found.record.clone())
     }
 
     fn create(
         &self,
-        root: &[String],
+        place: &Place,
         folder: &[String],
         name: &str,
         record: KeeperRecord,
     ) -> Result<()> {
-        let folder = [root, folder].concat();
+        let folder = [&place.root, folder].concat();
         let mut records = self.records.borrow_mut();
         if records.iter().any(|s| s.folder == folder && s.name == name) {
             let message = "a record with this name already exists";
@@ -101,9 +102,11 @@ impl Backend for Memory {
         Ok(())
     }
 
-    fn update(&self, root: &[String], uid: &str, fields: &Fields, unset: &[String]) -> Result<()> {
+    fn update(&self, place: &Place, uid: &str, fields: &Fields, unset: &[String]) -> Result<()> {
         let mut records = self.records.borrow_mut();
-        let mut inside = records.iter_mut().filter(|s| s.folder.starts_with(root));
+        let mut inside = records
+            .iter_mut()
+            .filter(|s| s.folder.starts_with(&place.root));
         let found = inside.find(|s| s.uid == uid).ok_or_else(missing)?;
         // A failed update must change nothing.
         let mut changed = found.record.clone();
@@ -128,7 +131,7 @@ mod tests {
     #[test]
     fn vaults_in_memory_are_separate() {
         let memory = Memory::default();
-        let (a, b) = (["a".to_string()], ["b".to_string()]);
+        let (a, b) = (Place::memory("a"), Place::memory("b"));
         let new = || KeeperRecord::create(&fields(r#"{"k":"v"}"#)).unwrap();
         memory.create(&a, &["f".to_string()], "r", new()).unwrap();
         memory.create(&b, &["f".to_string()], "r", new()).unwrap();
@@ -144,6 +147,7 @@ mod tests {
             (&record.folder[..], &record.name[..]),
             (&["f".to_string()][..], "r")
         );
+        assert_eq!(record.record.used_names(), ["k"]);
         assert!(record.record.read("k").is_err(), "a list has no values");
         assert_eq!(
             memory.get(&b, &record.uid).unwrap_err().code,

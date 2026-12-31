@@ -1,9 +1,10 @@
 """Reading and writing records, unlocking, and locking."""
 
 import json
+import subprocess
 import time
 
-from harness import SECRET, fake_keeper, wait_for
+from harness import KRED, SECRET, fake_keeper, wait_for
 
 
 def test_write_and_read_back(host):
@@ -28,6 +29,22 @@ def test_write_and_read_back(host):
     expected = {"API_KEY": SECRET, "password": "new", "list": ["a", "b"], "added": "x"}
     assert json.loads(host.ok("get", "kred://test/copy")) == expected
     assert json.loads(host.ok("get", "kred://test/Work/Acme API")) == payload
+
+
+def test_ls_shows_only_fields_that_have_a_value(host):
+    host.auth()
+    # Keeper's login type has login, password and url, which stay empty here.
+    host.ok("create", "kred://test/r", "--from-json", "-", stdin='{"foo":"1","password":"p"}')
+    assert host.ok("ls", "kred://test/r") == "r\n  password\n  foo\n"
+    host.ok(
+        "update", "kred://test/r", "--unset", "password", "--from-json", "-", stdin='{"url":"u"}'
+    )
+    assert host.ok("ls", "--uri", "kred://test/r").splitlines() == [
+        "kred://test/r",
+        "kred://test/r#url",
+        "kred://test/r#foo",
+    ]
+    assert host.ok("get", "kred://test/r") == '{"url":"u","foo":"1"}\n'
 
 
 def test_prompt_never_shows_values(host):
@@ -91,7 +108,11 @@ def test_nothing_outside_the_root_is_reachable(host):
     update = ("update", f"kred://test/~{outside}", "--from-json", "-")
     assert host.error(*update, stdin='{"a":"b"}')[0] == 80
     assert "private" in host.ok("ls", "kred://My%2Fall")
-    assert host.ok("get", "kred://My%2Fall/cred-test/r") == '{"a":"b"}\n'
+    # The record belongs only to the vault with the inner root.
+    assert "cred-test" not in host.ok("ls", "kred://My%2Fall")
+    assert host.error("get", "kred://My%2Fall/cred-test/r")[0] == 80
+    create = ("create", "kred://My%2Fall/cred-test/new", "--from-json", "-")
+    assert host.error(*create, stdin='{"a":"b"}')[0] == 82
 
 
 def test_records_made_in_keeper(host):
@@ -168,6 +189,18 @@ def test_a_failed_login_unlocks_nothing(host):
     assert status == 81, seen
     assert "hunter2" not in seen
     assert host.error("ls", "kred://test")[0] == 81
+
+
+def test_lock_stops_a_worker_that_is_waiting_for_keeper(host):
+    host.auth()
+    host.keeper.change(hangs=True)
+    command = [KRED, "auth", "--vault", "test"]
+    waiting = subprocess.Popen(command, env=host.env, stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+    assert waiting.poll() is None and host.processes()
+    host.ok("lock")
+    wait_for(lambda: not host.processes())
+    assert waiting.wait(5) == 1
 
 
 def test_warm_reads_are_fast(host):

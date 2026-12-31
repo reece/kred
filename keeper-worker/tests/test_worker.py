@@ -43,7 +43,7 @@ def text(type_, *value, **extra):
 
 
 def call(vault, op, **args):
-    return handle(vault, {"op": op, **args})
+    return handle(vault, {"op": op, "nested": [], **args})
 
 
 def test_first_login_asks_and_stores_only_in_the_keychain(server, answers, tmp_path):
@@ -100,7 +100,7 @@ def test_lists_names_without_values(server, vault):
         {
             "type": "login",
             "title": "db/prod",
-            "fields": [text("login", "me"), text("password", "hunter2")],
+            "fields": [text("login"), text("password", "hunter2")],
             "custom": [text("text", "x", label="API_KEY")],
         },
         server.add_folder("a/b", work),
@@ -113,8 +113,11 @@ def test_lists_names_without_values(server, vault):
                 "uid": uid,
                 "folder": ["a/b"],
                 "name": "db/prod",
-                "fields": [{"type": "login", "label": ""}, {"type": "password", "label": ""}],
-                "custom": [{"type": "text", "label": "API_KEY"}],
+                "fields": [
+                    {"type": "login", "label": "", "value": []},
+                    {"type": "password", "label": "", "value": [None]},
+                ],
+                "custom": [{"type": "text", "label": "API_KEY", "value": [None]}],
             }
         ]
     }
@@ -140,6 +143,31 @@ def test_nothing_outside_the_root_is_reachable(server, vault):
     ):
         assert reply["error"]["code"] == "NOT_FOUND"
     assert "vault/records_update" not in server.load()["calls"]
+
+
+def test_a_nested_vault_has_its_records_to_itself(server, vault):
+    prd = server.add_folder("prd", server.add_folder("Work"))
+    uid = server.add_record({"type": "login", "title": "r", "fields": [], "custom": []}, prd)
+    record = {"fields": [], "custom": []}
+    vault.sync()
+    outer = {"root": ["Work"], "nested": [["Work", "prd"]]}
+    assert call(vault, "list", **outer) == {"ok": []}
+    assert call(vault, "get", **outer, uid=uid)["error"]["code"] == "NOT_FOUND"
+    for folder in [["prd"], ["prd", "sub"]]:
+        reply = call(vault, "create", **outer, folder=folder, name="new", record=record)
+        assert reply["error"]["code"] == "DENIED"
+    [listed] = call(vault, "list", root=["Work", "prd"])["ok"]
+    assert (listed["uid"], listed["folder"]) == (uid, [])
+
+
+def test_a_record_that_is_also_elsewhere_is_only_read(server, vault):
+    work, other = server.add_folder("Work"), server.add_folder("Other")
+    uid = server.add_record({"type": "login", "title": "r", "fields": [], "custom": []}, work)
+    server.link(uid, other)
+    got = call(vault, "get", root=["Work"], uid=uid, fresh=True)["ok"]
+    reply = call(vault, "update", root=["Work"], uid=uid, **got)
+    assert reply["error"]["code"] == "DENIED"
+    assert call(vault, "update", root=[], uid=uid, **got) == {"ok": None}
 
 
 def test_creates_a_record_and_its_folders(server, vault):

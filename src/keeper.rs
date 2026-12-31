@@ -120,12 +120,17 @@ impl KeeperRecord {
         }
     }
 
-    /// The same entries, with only their types and labels.
+    /// The same entries without their values. A null stands for each one that
+    /// has a value, as in the Keeper worker's lists.
     pub fn without_values(&self) -> Self {
         let strip = |entries: &[Map<String, Json>]| {
             let stripped = entries.iter().map(|e| {
                 let label = Some(text(e, "label")).filter(|l| !l.is_empty());
-                entry(text(e, "type"), label, Json::Array(vec![]))
+                let value = match content(e) {
+                    Content::Empty => vec![],
+                    _ => vec![Json::Null],
+                };
+                entry(text(e, "type"), label, Json::Array(value))
             });
             stripped.collect()
         };
@@ -133,6 +138,15 @@ impl KeeperRecord {
             fields: strip(&self.fields),
             custom: strip(&self.custom),
         }
+    }
+
+    /// The names of the entries that have a value.
+    pub fn used_names(&self) -> Vec<String> {
+        let mut names = self.names();
+        let entries = self.fields.iter().chain(&self.custom);
+        let mut used = entries.map(|e| !matches!(content(e), Content::Empty));
+        names.retain(|_| used.next().unwrap_or(false));
+        names
     }
 
     /// The name of every entry: `fields`, then `custom`.

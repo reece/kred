@@ -10,9 +10,11 @@ import json
 import logging
 import os
 import resource
+import select
 import socket
 import struct
 import sys
+import threading
 
 from keepercommander.error import KeeperApiError
 
@@ -46,6 +48,9 @@ def main() -> int:
         return 1
     _detach()
     vault.params.batch_mode = True  # no progress output
+    # Otherwise Commander sleeps for minutes and tries again.
+    vault.params.rest_context.fail_on_throttle = True
+    threading.Thread(target=_exit_when_closed, args=(sock,), daemon=True).start()
     _send(sock, {"ok": None})
     while (request := _receive(sock)) is not None:
         _send(sock, handle(vault, request))
@@ -83,6 +88,14 @@ def _detach() -> None:
     null = os.open(os.devnull, os.O_RDWR)
     for fd in (0, 1, 2):
         os.dup2(null, fd)
+
+
+def _exit_when_closed(sock: socket.socket) -> None:
+    """Ends the process as soon as the daemon is gone, even during a request."""
+    poll = select.poll()
+    poll.register(sock, select.POLLRDHUP)
+    poll.poll()
+    os._exit(0)
 
 
 def _send(sock: socket.socket, message: dict) -> None:

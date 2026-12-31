@@ -1,6 +1,7 @@
-"""Reads and writes typed records inside one root folder.
+"""Reads and writes typed records inside one vault.
 
-Every operation takes the vault's `root`, and refuses records outside it.
+A vault is a root folder without the root folders of any vaults `nested` in
+it, all given as paths from the top. Every operation refuses other records.
 Folders are followed by UID, never by splitting path strings.
 """
 
@@ -20,6 +21,8 @@ from .errors import WorkerError
 REFRESH_SECONDS = 300
 TYPED_RECORD_VERSION = 3
 HIDDEN_TITLES = {"Commander Service Mode Config"}
+# A root folder's path, and those of the vaults nested in it.
+Paths = list[list[str]]
 _SHARED = {BaseFolderNode.SharedFolderType, BaseFolderNode.SharedFolderFolderType}
 
 
@@ -33,10 +36,10 @@ class Vault:
         sync_down.sync_down(self.params)
         self.synced_at = time.monotonic()
 
-    def list_records(self, root: list[str]) -> list[dict]:
+    def list_records(self, root: list[str], nested: Paths) -> list[dict]:
         self._refresh()
         records = []
-        for folder, uid in self._records(self._root(root)):
+        for folder, uid in self._records(root, nested):
             data = self._data(uid)
             records.append(
                 {
@@ -49,12 +52,12 @@ class Vault:
             )
         return records
 
-    def get_record(self, root: list[str], uid: str, fresh: bool = False) -> dict:
+    def get_record(self, root: list[str], nested: Paths, uid: str, fresh: bool = False) -> dict:
         if fresh:
             self.sync()
         else:
             self._refresh()
-        self._check_inside(root, uid)
+        self._check_inside(root, nested, uid)
         data = self._data(uid)
         return {
             "revision": self.params.record_cache[uid].get("revision", 0),
@@ -62,10 +65,15 @@ class Vault:
             "custom": data.get("custom") or [],
         }
 
-    def create_record(self, root: list[str], folder: list[str], name: str, record: dict) -> str:
+    def create_record(
+        self, root: list[str], nested: Paths, folder: list[str], name: str, record: dict
+    ) -> str:
         """Creates a login record, and any missing folders."""
+        path = [*root, *folder]
+        if any(path[: len(inner)] == inner for inner in nested):
+            raise WorkerError("DENIED", "this folder belongs to another vault in the host config")
         self.sync()
-        parent = self._make_folders([*root, *folder])
+        parent = self._make_folders(path)
         for uid in self.params.subfolder_record_cache.get(parent.uid or "", ()):
             if self._is_visible(uid) and self._data(uid).get("title") == name:
                 raise WorkerError("CONFLICT", "a record with this name already exists")
@@ -79,6 +87,7 @@ class Vault:
     def update_record(
         self,
         root: list[str],
+        nested: Paths,
         uid: str,
         revision: int,
         fields: list[dict],
@@ -89,7 +98,9 @@ class Vault:
         The record is written as raw JSON because Commander's own record class
         drops attributes that it doesn't know.
         """
-        self._check_inside(root, uid)
+        self._check_inside(root, nested, uid)
+        if self._is_also_elsewhere(root, nested, uid):
+            raise WorkerError("DENIED", "this record is also in a folder outside the vault")
         cached = self.params.record_cache[uid]
         if cached.get("revision", 0) != revision:
             raise WorkerError("CONFLICT", "the record was changed elsewhere")
@@ -144,16 +155,23 @@ class Vault:
             raise WorkerError("AMBIGUOUS", "two Keeper folders have the same path")
         return matches[0] if matches else None
 
-    def _records(
-        self, folder: BaseFolderNode, path: tuple[str, ...] = ()
-    ) -> Iterator[tuple[list[str], str]]:
+    def _records(self, root: list[str], nested: Paths) -> Iterator[tuple[list[str], str]]:
+        """Every record of a vault, with its folder's path below the root."""
+        for path, uid in self._walk(self._root(root), tuple(root), {tuple(p) for p in nested}):
+            yield list(path[len(root) :]), uid
+
+    def _walk(
+        self, folder: BaseFolderNode, path: tuple[str, ...], skipped: set[tuple[str, ...]]
+    ) -> Iterator[tuple[tuple[str, ...], str]]:
+        if path in skipped:
+            return
         for uid in sorted(self.params.subfolder_record_cache.get(folder.uid or "", ())):
             if self._is_visible(uid):
-                yield list(path), uid
+                yield path, uid
         for uid in folder.subfolders:
             child = self.params.folder_cache.get(uid)
             if child:
-                yield from self._records(child, (*path, child.name or uid))
+                yield from self._walk(child, (*path, child.name or uid), skipped)
 
     def _is_visible(self, uid: str) -> bool:
         cached = self.params.record_cache.get(uid)
@@ -164,9 +182,16 @@ class Vault:
             and self._data(uid).get("title") not in HIDDEN_TITLES
         )
 
-    def _check_inside(self, root: list[str], uid: str) -> None:
-        if not any(uid == found for _, found in self._records(self._root(root))):
+    def _check_inside(self, root: list[str], nested: Paths, uid: str) -> None:
+        if not any(uid == found for _, found in self._records(root, nested)):
             raise WorkerError("NOT_FOUND", "no such record")
+
+    def _is_also_elsewhere(self, root: list[str], nested: Paths, uid: str) -> bool:
+        """Keeper can show one record in several folders."""
+        inside = sum(found == uid for _, found in self._records(root, nested))
+        return inside < sum(
+            uid in records for records in self.params.subfolder_record_cache.values()
+        )
 
     def _data(self, uid: str) -> dict:
         return json.loads(self.params.record_cache[uid]["data_unencrypted"])
@@ -206,7 +231,15 @@ class Vault:
 
 
 def _names_only(entries: list[dict] | None) -> list[dict]:
-    return [{"type": _text(e.get("type")), "label": _text(e.get("label"))} for e in entries or []]
+    """Puts a null in place of each value, so that empty fields can be told apart."""
+    return [
+        {
+            "type": _text(e.get("type")),
+            "label": _text(e.get("label")),
+            "value": [None] if e.get("value") not in (None, []) else [],
+        }
+        for e in entries or []
+    ]
 
 
 def _text(value: object) -> str:

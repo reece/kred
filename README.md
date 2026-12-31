@@ -52,7 +52,8 @@ kred config check                           # test the config, without logging i
   with `--idle` and `--ttl` on `kred auth`.
 - A `/` inside a name is written `%2F`.
 - `root` is a boundary. Nothing outside that folder can be read or written
-  through the vault. `root = ""` is the whole Keeper vault.
+  through the vault. `root = ""` is the whole Keeper vault, except for folders
+  that are the `root` of another vault.
 - A vault with `backend = "memory"`, and no `root`, needs no Keeper login. Its
   records are gone when it locks, or soon after.
 - Errors are JSON on stderr, with an exit status for each kind.

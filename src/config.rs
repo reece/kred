@@ -71,6 +71,19 @@ pub struct Place {
     pub backend: BackendKind,
     /// The folder that nothing outside of can be reached.
     pub root: Vec<String>,
+    /// The roots of vaults inside this one. Their records belong only to them.
+    pub nested: Vec<Vec<String>>,
+}
+
+impl Place {
+    /// All memory vaults share one store, with a folder for each.
+    pub fn memory(vault: &str) -> Self {
+        Place {
+            backend: BackendKind::Memory,
+            root: vec![vault.to_string()],
+            nested: Vec::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,15 +149,24 @@ impl Config {
 
     pub fn place(&self, vault: &str) -> Result<Place> {
         match self.vaults.get(vault) {
-            Some(Vault::Keeper { root }) => Ok(Place {
-                backend: BackendKind::Keeper,
-                root: parse_path(root)?,
-            }),
-            // All memory vaults share one store, with a folder for each.
-            Some(Vault::Memory {}) => Ok(Place {
-                backend: BackendKind::Memory,
-                root: vec![vault.to_string()],
-            }),
+            Some(Vault::Keeper { root }) => {
+                let root = parse_path(root)?;
+                let mut nested = Vec::new();
+                for other in self.vaults.values() {
+                    if let Vault::Keeper { root: other } = other {
+                        let other = parse_path(other)?;
+                        if other.starts_with(&root) && other != root {
+                            nested.push(other);
+                        }
+                    }
+                }
+                Ok(Place {
+                    backend: BackendKind::Keeper,
+                    root,
+                    nested,
+                })
+            }
+            Some(Vault::Memory {}) => Ok(Place::memory(vault)),
             None => Err(Error::new(
                 Code::UnmappedVault,
                 format!("vault {vault} is not in the host config"),
@@ -243,6 +265,9 @@ mod tests {
         );
         assert_eq!(config.place("personal").unwrap().root, Vec::<String>::new());
         assert_eq!(config.place("MyCo/prd").unwrap().root, ["MyCo", "a/b"]);
+        let nested = config.place("personal").unwrap().nested;
+        assert_eq!(nested, [["MyCo", "a/b"]]);
+        assert!(config.place("MyCo/prd").unwrap().nested.is_empty());
     }
 
     #[test]

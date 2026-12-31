@@ -549,15 +549,15 @@ impl State {
             }
             Op::List { uri } => {
                 let uri = parse(&uri)?;
-                let (backend, root, reading) = self.authorize(&uri, Access::Read)?;
-                let records = backend.list(root)?;
+                let (backend, place, reading) = self.authorize(&uri, Access::Read)?;
+                let records = backend.list(place)?;
                 list(&uri, &records, reading).map(Reply::Records)
             }
             Op::Get { uri } => {
                 let uri = parse(&uri)?;
-                let (backend, root, reading) = self.authorize(&uri, Access::Read)?;
-                let records = backend.list(root)?;
-                let record = backend.get(root, &resolve(&uri, &records, reading)?.uid)?;
+                let (backend, place, reading) = self.authorize(&uri, Access::Read)?;
+                let records = backend.list(place)?;
+                let record = backend.get(place, &resolve(&uri, &records, reading)?.uid)?;
                 read(&uri, &record).map(Reply::Record)
             }
             Op::Resolve { uris } => {
@@ -567,14 +567,14 @@ impl State {
                 let mut answers = Vec::new();
                 for uri in &uris {
                     let uri = parse(uri)?;
-                    let (backend, root, _) = self.authorize(&uri, Access::Read)?;
+                    let (backend, place, _) = self.authorize(&uri, Access::Read)?;
                     let mut answer = || {
                         if !listed.contains_key(uri.vault()) {
-                            listed.insert(uri.vault().to_string(), backend.list(root)?);
+                            listed.insert(uri.vault().to_string(), backend.list(place)?);
                         }
                         let uid = &resolve(&uri, &listed[uri.vault()], Reading::Exact)?.uid;
                         if !fetched.contains_key(uid) {
-                            fetched.insert(uid.clone(), backend.get(root, uid)?);
+                            fetched.insert(uid.clone(), backend.get(place, uid)?);
                         }
                         read(&uri, &fetched[uid])
                     };
@@ -588,21 +588,21 @@ impl State {
             Op::Create { uri, fields } => {
                 fields.check_input()?;
                 let uri = parse(&uri)?;
-                let (backend, root, _) = self.authorize(&uri, Access::Write)?;
+                let (backend, place, _) = self.authorize(&uri, Access::Write)?;
                 let Some(Target::Path(names)) = uri.target() else {
                     return Err(Error::usage("name the record to create"));
                 };
                 let (name, folder) = names.split_last().expect("a path is never empty");
-                backend.create(root, folder, name, KeeperRecord::create(&fields)?)?;
+                backend.create(place, folder, name, KeeperRecord::create(&fields)?)?;
                 Ok(Reply::Done)
             }
             Op::Update { uri, fields, unset } => {
                 fields.check_input()?;
                 let uri = parse(&uri)?;
-                let (backend, root, reading) = self.authorize(&uri, Access::Write)?;
-                let records = backend.list(root)?;
+                let (backend, place, reading) = self.authorize(&uri, Access::Write)?;
+                let records = backend.list(place)?;
                 let uid = &resolve(&uri, &records, reading)?.uid;
-                backend.update(root, uid, &fields, &unset)?;
+                backend.update(place, uid, &fields, &unset)?;
                 Ok(Reply::Done)
             }
             Op::Worker | Op::Lock | Op::Status => unreachable!("handled by the connection"),
@@ -615,13 +615,9 @@ impl State {
         self.grants.retain(|_, grant| !grant.needs_worker());
     }
 
-    /// The vault's backend and root, if a current grant covers the URI. Of
+    /// The vault's backend and place, if a current grant covers the URI. Of
     /// several grants, only the narrowest is used, and so kept from going idle.
-    fn authorize(
-        &mut self,
-        uri: &Uri,
-        access: Access,
-    ) -> Result<(&dyn Backend, &[String], Reading)> {
+    fn authorize(&mut self, uri: &Uri, access: Access) -> Result<(&dyn Backend, &Place, Reading)> {
         let now = now();
         let covering = self.grants.iter_mut();
         let covering = covering.filter(|(_, g)| g.is_current(now) && g.covers(uri, access));
@@ -646,7 +642,7 @@ impl State {
             Some(_) => Reading::Exact,
             None => Reading::Typed,
         };
-        Ok((backend, &place.root, reading))
+        Ok((backend, place, reading))
     }
 }
 
@@ -763,7 +759,7 @@ fn list(uri: &Uri, records: &[Summary], reading: Reading) -> Result<Vec<Listed>>
     let listed = found.into_iter().map(|record| Listed {
         uri: uri_of(uri.vault(), record),
         path: path_of(record),
-        fields: record.record.names(),
+        fields: record.record.used_names(),
     });
     Ok(listed.collect())
 }

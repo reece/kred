@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
 use crate::backend::{Backend, Summary};
+use crate::config::Place;
 use crate::keeper::KeeperRecord;
 use crate::protocol::{receive, send};
 use crate::record::Fields;
@@ -143,18 +144,18 @@ impl Backend for Worker {
         self.call(json!({"op": "sync"}))
     }
 
-    fn list(&self, root: &[String]) -> Result<Vec<Summary>> {
-        self.call(json!({"op": "list", "root": root}))
+    fn list(&self, place: &Place) -> Result<Vec<Summary>> {
+        self.call(json!({"op": "list", "root": place.root, "nested": place.nested}))
     }
 
-    fn get(&self, root: &[String], uid: &str) -> Result<KeeperRecord> {
-        let request = json!({"op": "get", "root": root, "uid": uid});
+    fn get(&self, place: &Place, uid: &str) -> Result<KeeperRecord> {
+        let request = json!({"op": "get", "root": place.root, "nested": place.nested, "uid": uid});
         self.call::<Fetched>(request).map(|f| f.record)
     }
 
     fn create(
         &self,
-        root: &[String],
+        place: &Place,
         folder: &[String],
         name: &str,
         record: KeeperRecord,
@@ -163,13 +164,15 @@ impl Backend for Worker {
         struct Create<'a> {
             op: &'static str,
             root: &'a [String],
+            nested: &'a [Vec<String>],
             folder: &'a [String],
             name: &'a str,
             record: &'a KeeperRecord,
         }
         self.call::<String>(Create {
             op: "create",
-            root,
+            root: &place.root,
+            nested: &place.nested,
             folder,
             name,
             record: &record,
@@ -179,17 +182,18 @@ impl Backend for Worker {
 
     /// Reads the record from Keeper, changes it, and writes it back only if
     /// nobody else changed it in between.
-    fn update(&self, root: &[String], uid: &str, fields: &Fields, unset: &[String]) -> Result<()> {
+    fn update(&self, place: &Place, uid: &str, fields: &Fields, unset: &[String]) -> Result<()> {
         #[derive(Serialize)]
         struct Update<'a> {
             op: &'static str,
             root: &'a [String],
+            nested: &'a [Vec<String>],
             uid: &'a str,
             revision: i64,
             fields: &'a [Map<String, Json>],
             custom: &'a [Map<String, Json>],
         }
-        let request = json!({"op": "get", "root": root, "uid": uid, "fresh": true});
+        let request = json!({"op": "get", "root": place.root, "nested": place.nested, "uid": uid, "fresh": true});
         let Fetched {
             revision,
             mut record,
@@ -197,7 +201,8 @@ impl Backend for Worker {
         record.update(fields, unset)?;
         self.call::<()>(Update {
             op: "update",
-            root,
+            root: &place.root,
+            nested: &place.nested,
             uid,
             revision,
             fields: &record.fields,

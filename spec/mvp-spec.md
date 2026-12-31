@@ -205,7 +205,7 @@ backend = "memory"
 
 `root` is an access boundary. Every operation carries a vault name, and the daemon and the Keeper worker both refuse any record or destination folder outside that vault's root, including `~uid` references. The error is NOT_FOUND.
 
-Roots may overlap, as `personal` and `MyCo/prd` do here. A record is then reachable through either vault. `kred config check` reports overlaps.
+A root may be inside another, as `MyCo/prd` is inside `personal` here. Records in the inner root then belong only to the inner vault, so unlocking `personal` doesn't unlock `MyCo/prd`. `kred config check` reports this.
 
 ### 3.2 Record scope
 
@@ -256,7 +256,7 @@ Schema (`schemas/record.schema.json`):
 ```
 
 Rules:
-- Empty fields are omitted from output. `null` is rejected on input.
+- Empty fields are omitted from output, including from `kred ls`. `null` is rejected on input.
 - `update` changes only the fields given. `--unset FIELD` removes one. Data that `kred` doesn't map is preserved.
 - `create` and `update` reject the value `********`, so masked output can't overwrite a credential.
 - Values are never accepted on argv, which leaks into shell history and the process list.
@@ -407,15 +407,17 @@ A grant is permission to use part of a vault for a limited time. Every read or w
 The worker is a Python process that wraps Commander. It is single-threaded, and only the daemon talks to it.
 
 Login:
-1. `kred auth` starts the worker on the user's terminal, connected to one end of a socket pair.
+1. `kred auth` starts the worker on the user's terminal, in its own process group, connected to one end of a socket pair.
 2. Commander resumes its persistent login, or prompts for the password, 2FA, or device approval.
-3. The worker detaches from the terminal, and `kred auth` passes the other end of the socket pair to the daemon.
-4. The worker exits when the daemon closes the connection, which happens when no Keeper grants remain.
+3. The worker calls `setsid()` and points its standard streams at `/dev/null`. `kred auth` passes the other end of the socket pair to the daemon with `SCM_RIGHTS`.
+4. The worker exits when the daemon closes the connection, even during a request. That happens when no Keeper grants remain, or when a request takes more than 2 minutes.
 
 Rules:
 - Start it with Python's `-I` flag, working directory `/`, and an allowlisted environment: `HOME`, `USER`, `LANG`, `TERM`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`.
 - It uses its own Commander config path, `$XDG_STATE_HOME/kred/keeper/config.json`, and its own device registration.
 - Session credentials must be in the OS keychain. Commander falls back to writing them in plain text to its config file when the keychain is unavailable. The worker checks the keychain before login and checks the file after. If credentials are in the file, it deletes the file and fails.
+- A record that Keeper also shows in a folder outside the vault can be read but not changed (DENIED).
+- If Keeper limits the request rate, fail. Commander would otherwise wait for minutes.
 - Never call Commander's `logout`, which would end the persistent login. Never enable its debug option.
 - If the Keeper session expires, try one non-interactive resume. If that fails, drop the Keeper grants and return AUTH_REQUIRED.
 - The `Commander Service Mode Config` record is never listed or returned.
