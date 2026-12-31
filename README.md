@@ -153,3 +153,8 @@ that `kred auth` saved, and persistent login turned on in Keeper, because it nev
 asks for a password. It logs in once, and makes one record in `kred-test`, in the
 folder `kred-live-tests`. It then purges that record. The folder stays. It has its
 own daemon, so it doesn't lock a `kred` that you are using.
+
+To release, push a version tag without `v`, such as `1.2.3` or `1.2.3-rc.1`. The tag
+is the only source of the version: `Cargo.toml` holds `0.0.0`, and CI writes the tag
+into it. CI then tests, builds, and publishes the crate and the Python package with
+trusted publishing, so no token is stored.
