@@ -200,7 +200,7 @@ fn execute(command: Command, core_limit: Rlimit) -> Result<()> {
         Command::Create { uri, input } => {
             let uri = record_uri(&uri)?;
             let fields = read_input(&input)?
-                .ok_or_else(|| Error::usage("give the fields with --prompt or --from-json"))?;
+                .ok_or_else(|| no_input("no fields were given; nothing was written"))?;
             if fields.is_empty() {
                 return Err(Error::usage("no fields were given; nothing was written"));
             }
@@ -218,7 +218,7 @@ fn execute(command: Command, core_limit: Rlimit) -> Result<()> {
             let uri = record_uri(&uri)?;
             let fields = read_input(&input)?.unwrap_or_default();
             if fields.is_empty() && unset.is_empty() {
-                return Err(Error::usage("no changes were given; nothing was written"));
+                return Err(no_input("no changes were given; nothing was written"));
             }
             let uri = uri.to_string();
             call(
@@ -662,6 +662,11 @@ fn record_uri(uri: &str) -> Result<Uri> {
         return Err(Error::usage("the URI must name a record, without a #field"));
     }
     Ok(uri)
+}
+
+/// Input is never read from a pipe unless it is asked for.
+fn no_input(message: &str) -> Error {
+    Error::usage(message).hint("use --from-json - to read JSON from a pipe, or --prompt to type")
 }
 
 fn read_input(input: &Input) -> Result<Option<Fields>> {

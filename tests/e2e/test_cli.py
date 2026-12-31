@@ -115,6 +115,18 @@ def test_nothing_outside_the_root_is_reachable(host):
     assert host.error(*create, stdin='{"a":"b"}')[0] == 82
 
 
+def test_piped_input_needs_a_flag_and_the_error_says_so(host):
+    host.auth()
+    body = '{"a":"1"}'
+    host.ok("create", "kred://test/r", "--from-json", "-", stdin=body)
+    for command in [("create", "kred://test/new"), ("update", "kred://test/r")]:
+        status, error = host.error(*command, stdin='{"a":"2"}')
+        assert status == 64 and "nothing was written" in error["message"]
+        assert "--from-json -" in error["hint"]
+    assert host.ok("get", "kred://test/r") == body + "\n"
+    assert host.error("get", "kred://test/new")[0] == 80
+
+
 def test_two_records_with_one_name_are_ambiguous(host):
     folder = host.keeper.add_folder("kred-test")
     twin = {"type": "login", "title": "twin", "fields": [], "custom": []}
