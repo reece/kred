@@ -139,3 +139,9 @@
 | The PyPI package holds both the binary and the Keeper worker. | One install gives a matching pair. A separate worker package could be at another version. |
 | Without a setting, `kred` runs the `python` in its own directory, and looks nowhere else. | `PATH` could name any Python, and the worker holds the whole vault. |
 | The PyPI package pins `keepercommander`, but not its dependencies. | Pinning all of them in a published wheel would hold back their security fixes until the next `kred` release. The cost is that an install from PyPI gets versions that weren't tested. |
+
+## Made by the owner for publishing
+
+| Decision | Reason |
+|---|---|
+| The minimum Python is 3.13. | On Python 3.10, Keeper Commander's dependencies resolve to a Pillow version with known vulnerabilities. |
