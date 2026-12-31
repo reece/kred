@@ -8,5 +8,5 @@ Findings from the spec review of 2026-12-30 that are not settled. Nothing here i
 
 ## M0: add to the spike
 
-- **T5.** Test a first login from an empty config with persistent login off, and a resume after sleep.
+- **T5.** Test a first login from an empty config with persistent login off.
 - **T12.** Record what the server returns for an out-of-date revision.

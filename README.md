@@ -27,8 +27,8 @@ backend = "keeper"
 root = "kred-test"
 EOF
 
-kred auth --vault test                      # asks for your Keeper login
-kred create kred://test/hello --prompt      # type key=value lines, then an empty line
+kred auth --vault test
+kred create kred://test/hello --prompt
 kred get --mask=off kred://test/hello
 ```
 
@@ -36,24 +36,26 @@ kred get --mask=off kred://test/hello
 later changes in the checkout don't affect it. To upgrade, run `kred lock`, update
 the checkout, and run `just install` again.
 
-`kred auth` logs in as a new Keeper device, so Keeper may ask you to approve it.
-The login is separate from the `keeper` command's.
+For `kred create`, type `key=value` lines, then an empty line.
+
+`kred auth` asks for your Keeper login. It logs in as a new Keeper device, so Keeper
+may ask you to approve it. The login is separate from the `keeper` command's.
 
 ## Use
 
-```sh
-kred ls                                     # vaults
-kred ls kred://test                         # records and field names
-kred get kred://test/hello                  # JSON; masked on a terminal
-kred get kred://test/hello#key              # one value
-kred create kred://test/a/b --from-json -   # JSON on stdin; makes folder a
-kred update kred://test/a/b --prompt --unset old_key
-kred delete kred://test/a/b                 # move to the vault's _trash folder
-kred purge kred://test/_trash/a/b           # delete permanently; asks for its name
-kred lock                                   # lock everything now
-kred status                                 # what is unlocked, and for how long
-kred config check                           # test the config, without logging in
-```
+| Command | What it does |
+| --- | --- |
+| `kred ls` | List vaults |
+| `kred ls kred://test` | List records and field names |
+| `kred get kred://test/hello` | Print a record as JSON, masked on a terminal |
+| `kred get 'kred://test/hello#key'` | Print one value |
+| `kred create kred://test/a/b --from-json -` | Create a record from JSON on stdin, and folder `a` if needed |
+| `kred update kred://test/a/b --prompt --unset old_key` | Add or change fields, and remove `old_key` |
+| `kred delete kred://test/a/b` | Move to the vault's `_trash` folder |
+| `kred purge kred://test/_trash/a/b` | Delete permanently, after asking for its name |
+| `kred lock` | Lock everything now |
+| `kred status` | Show what is unlocked, and for how long |
+| `kred config check` | Test the config, without logging in |
 
 - Vaults lock after 15 minutes without use, or 8 hours in any case. Change this
   with `--idle` and `--ttl` on `kred auth`.
@@ -80,10 +82,13 @@ ACME_SECRET = "kred://test/hello#key"
 ```
 
 ```sh
-kred allow                                  # shows what it asks for; again after any change
-kred auth                                   # unlocks only these records, to read
+kred allow
+kred auth
 kred run -- ./deploy.sh
 ```
+
+`kred allow` shows what the file asks for. Run it again after any change to the file.
+`kred auth` then unlocks only these records, to read.
 
 For [direnv](https://direnv.net), put this in `.envrc`. Run `direnv reload` after
 `kred auth`. To keep a project unlocked all day, use `kred auth --idle 8h`.
@@ -122,13 +127,13 @@ In fish, use `kred env --shell fish | source`.
 
 Tasks are `just` recipes, and CI runs the same ones.
 
-```sh
-just            # list recipes
-just devready   # create .venvs and install git hooks
-just cqa        # lockfile, lint and format checks
-just test       # Rust, worker and end-to-end tests
-just test-live  # tests against your real Keeper account
-```
+| Command | What it does |
+| --- | --- |
+| `just` | List recipes |
+| `just devready` | Create `.venv` folders and install git hooks |
+| `just cqa` | Run lockfile, lint and format checks |
+| `just test` | Run Rust, worker and end-to-end tests |
+| `just test-live` | Run tests against your real Keeper account |
 
 Only `just test-live` connects to Keeper, and CI never runs it. It needs the login
 that `kred auth` saved, and persistent login turned on in Keeper, because it never
