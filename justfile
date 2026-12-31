@@ -16,8 +16,8 @@ install:
 [group('setup')]
 devready:
     uv sync --locked --project keeper-worker
-    uv sync --locked
-    uv run prek install -f
+    uv sync --locked --only-group lint
+    uv run --only-group lint prek install -f
 
 # Check lockfiles, lint, formatting (all files; narrow with e.g. --from-ref origin/main)
 [group('quality')]
@@ -47,20 +47,30 @@ test-e2e:
     cargo build --locked
     uv run --locked --project keeper-worker pytest tests/e2e
 
+# The same tests, with the wheel from `just build` in a clean environment
+[group('test')]
+test-wheel:
+    rm -rf target/wheel-test
+    uv venv target/wheel-test
+    uv pip install --python target/wheel-test dist/*.whl pytest
+    KRED_BIN="$PWD/target/wheel-test/bin/kred" target/wheel-test/bin/python -m pytest tests/e2e
+
 # Tests against your real Keeper account. They change only the folder kred-test > kred-live-tests
 [group('live')]
 test-live:
     cargo build --locked
     KRED_LIVE=1 uv run --locked --project keeper-worker pytest -x -v tests/live
 
-# Check packaging of the crate
+# Check packaging: the crate, plus an sdist and a wheel for this platform in dist/
 [group('build')]
 build:
+    rm -rf dist
     cargo package --locked --allow-dirty
+    uv build
 
 # Remove build outputs and caches (keeps the .venvs)
 [group('cleanup')]
 clean:
     cargo clean
-    rm -rf .pytest_cache .ruff_cache keeper-worker/.pytest_cache
+    rm -rf dist .pytest_cache .ruff_cache keeper-worker/.pytest_cache
     find . -name .venv -prune -o -name __pycache__ -type d -exec rm -rf {} +

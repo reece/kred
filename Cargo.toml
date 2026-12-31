@@ -6,9 +6,12 @@ edition = "2024"
 rust-version = "1.88"
 authors = ["Reece Hart <reecehart@gmail.com>"]
 description = "Resolve kred:// URIs to credentials in Keeper and other vaults"
+license = "MIT"
 repository = "https://github.com/reece/kred"
 readme = "README.md"
-include = ["/build.rs", "/schemas", "/src", "/README.md"]
+keywords = ["secrets", "credentials", "keeper", "vault"]
+categories = ["command-line-utilities"]
+include = ["/build.rs", "/schemas", "/src", "/README.md", "/LICENSE"]
 
 [lib]
 name = "kred"
