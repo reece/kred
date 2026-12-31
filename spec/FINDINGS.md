@@ -49,8 +49,12 @@ On the same day, the owner also ran these with the real account:
 - `kred auth` resumed with persistent login several times, and asked for no password.
 - `kred delete` moved a record to `_trash/`, and made the folders it needed. `kred purge` then deleted it, and Keeper no longer listed it.
 - A vault nested in another kept its records to itself.
+- `kred update` changed one field, and then a whole record.
+- `kred run` gave a command the fields of a record that `kred.toml` names.
+- 20 `kred get` calls took 0.09 s in all, once the vault was unlocked.
+- `just test-live` passed, 6 of 6 in 9.9 s, right after the laptop had been suspended. It starts a new daemon and runs `kred auth` where no password can be typed, so the saved login still resumed. The length of the suspend wasn't recorded.
 
-It isn't recorded whether 2FA or device approval came up. `update`, resuming after sleep, an expired session, and shared folders haven't been reported on.
+It isn't recorded whether 2FA or device approval came up. An expired session, shared folders, and an update to an out-of-date revision haven't been reported on.
 
 ## Needs a live login
 
