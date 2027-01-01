@@ -1,4 +1,8 @@
-# kred
+# kred (ARCHIVED)
+
+**NOTE: I discovered [fnox](https://fnox.jdx.dev/), which is much better than what I started here. I've switched to that. This repo is now archived.**
+
+---
 
 A command line and daemon that resolve `kred://` URIs to credentials in Keeper
 and, later, other vaults.
